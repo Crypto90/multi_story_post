@@ -1,0 +1,15 @@
+*
+!LICENSE
+!THIRD_PARTY.md
+!server/requirements.txt
+!server/pyproject.toml
+!server/castwerk
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/src
+!web/public
+**/__pycache__
+**/node_modules

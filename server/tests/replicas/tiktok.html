@@ -1,0 +1,119 @@
+<!doctype html><title>Upload | TikTok Studio</title>
+<style>
+.cover { position: fixed; inset: 0; background: #0006; z-index: 9 } .cover > div { background: #fff; margin: 60px auto; width: 300px }
+[contenteditable] { min-height: 60px; border: 1px solid; white-space: pre-wrap } input[type=checkbox] { opacity: 0 }
+</style>
+<tiktok-cookie-banner></tiktok-cookie-banner>
+<div id="react-joyride-portal"><div class="react-joyride__overlay cover"></div></div>
+<div id="root"></div><div id="layer"></div>
+<script>
+// Test switches in the address of the replica are not possible, so special words in the caption trigger special answers.
+// What the server says to the request that creates the post comes from the test.
+const $ = s => document.querySelector(s), photos = new URLSearchParams(location.search).get('tab') === 'photo';
+customElements.define('tiktok-cookie-banner', class extends HTMLElement {
+  connectedCallback() {
+    this.attachShadow({ mode: 'open' }).innerHTML = '<div style="position:fixed;inset:0;z-index:8;background:#fff9"><div class="button-wrapper"><button>Decline optional cookies</button><button>Allow all</button></div></div>';
+    this.shadowRoot.querySelector('button').onclick = () => this.remove();
+  }
+});
+const state = { files: [], uploaded: false, audience: 'Everyone', ai: false };
+const dialog = html => { layer.innerHTML = `<div class="cover">${html}</div>`; };
+const close = () => { layer.innerHTML = ''; };
+
+if (location.pathname.endsWith('/content')) {
+  const seconds = Math.floor(Date.now() / 1000), id = s => String((BigInt(s) << 32n) + 77n);
+  const rows = [`<a href="/@tester/video/${id(seconds - 90000)}">old post</a>`];
+  // Another post went out shortly before this one.
+  if (document.cookie.includes('scene=earlier')) rows.unshift(`<a href="/@tester/video/${id(localStorage.earlier ||= seconds - 60)}">earlier post</a>`);
+  // A new post needs a moment before it is listed.
+  if (localStorage.posted) { if (sessionStorage.seen) rows.unshift(`<a href="/@tester/video/${id(+localStorage.posted)}">new post</a>`); sessionStorage.seen = 1; }
+  root.innerHTML = rows.join('<br>');
+} else if (photos) {
+  root.innerHTML = '<div role="tablist"><button role="tab">Videos</button><button role="tab" aria-selected="true">Photos</button></div><h2>Select photos to upload</h2><button id="pick">Select photos</button>';
+  pick.onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = 'image/*'; i.onchange = () => chosen(i.files); i.click(); };
+} else {
+  root.innerHTML = '<h2>Select video to upload</h2><input type="file" accept="image/*" style="display:none"><input id="file" type="file" accept="video/*" style="display:none"><button>Select video</button>';
+  file.onchange = () => chosen(file.files);
+}
+
+function chosen(files) {
+  state.files = [...files].map(f => f.name);
+  root.innerHTML = `
+    <div>${state.files.length} files <button onclick="state.aborted = true; root.innerHTML = 'upload cancelled'">Cancel</button></div>
+    ${photos ? '<input placeholder="Add a catchy title" maxlength="90" id="headline">' : ''}
+    <div data-e2e="caption-editor"><div contenteditable="true" role="combobox" class="public-DraftEditor-content" dir="auto" id="editor">${state.files[0].replace(/\.\w+$/, '')}</div></div><div id="list"></div>
+    <aside>Preview <div><b>@tester</b><p id="preview"></p></div></aside>
+    <div data-e2e="video_visibility_container"><button role="combobox" id="audience">Everyone</button><div id="choices"></div></div>
+    <div id="more" role="button">Show more</div><div id="extra"></div>
+    <button data-e2e="post_video_button" data-disabled="true" aria-disabled="true" id="post"><div>Post</div></button><div id="toast"></div>`;
+  dialog('');
+  layer.innerHTML = '<div data-floating-ui-portal><div class="TUXModal-overlay cover"><div>New editing features added<button>Got it</button></div></div></div>';
+  layer.querySelector('button').onclick = () => {
+    dialog('<div class="common-modal"><p>Turn on automatic content checks?</p><div class="common-modal-footer"><button data-type="neutral">Cancel</button><button>Turn on</button></div></div>');
+    layer.querySelector('button').onclick = close;
+  };
+  setTimeout(() => {
+    if (state.files[0].includes('toolong')) { toast.textContent = "Couldn't upload: the video is too long"; return; }
+    if (state.files[0].includes('broken')) { toast.textContent = 'Upload failed'; return; }
+    state.uploaded = true; post.dataset.disabled = 'false'; post.setAttribute('aria-disabled', 'false');
+  }, 1500);
+  wire();
+}
+
+function wire() {
+  // The list of hashtags: "gaming" and "live" exist, tags starting with "neu" are offered as new ones without a readable entry.
+  const typed = () => { const s = getSelection(); return /#([\p{L}\p{N}_]*)$/u.exec((s.focusNode?.textContent || '').slice(0, s.focusOffset)); };
+  const take = name => {
+    const s = getSelection(), node = s.focusNode, at = s.focusOffset, from = at - typed()[0].length;
+    const range = document.createRange(); range.setStart(node, from); range.setEnd(node, at); range.deleteContents();
+    const tag = document.createElement('b'); tag.textContent = '#' + name; const space = document.createTextNode(' ');
+    range.insertNode(space); range.insertNode(tag); s.collapse(space, 1); list.innerHTML = '';
+  };
+  editor.addEventListener('input', () => {
+    preview.textContent = editor.innerText;
+    const now = typed(); list.innerHTML = '';
+    if (!now) return;
+    if (/^neu/i.test(now[1])) { list.innerHTML = '<div class="fresh">new tag</div>'; return; }
+    const known = ['gaming', 'gamingsetup', 'live'].filter(t => t.startsWith(now[1].toLowerCase()));
+    setTimeout(() => {
+      if (typed()?.[1] !== now[1]) return;
+      list.innerHTML = known.map(t => `<div class="hashtag-suggestion-item"><span class="hash-tag-topic">#${t}</span><span>12M</span></div>`).join('');
+      for (const item of list.children) { item.onmousedown = e => e.preventDefault(); item.onclick = () => take(item.firstChild.textContent.slice(1)); }
+    }, 150);
+  });
+  editor.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && list.children.length) { e.preventDefault(); take(list.querySelector('.fresh') ? typed()[1] : 'gamingsetup'); }
+    if (e.key === 'Escape') list.innerHTML = '';
+  });
+  audience.onclick = () => {
+    choices.innerHTML = '<div role="option">Everyone</div><div role="option">Friends<br>Followers you follow back</div><div role="option">Only you</div>';
+    for (const o of choices.children) o.onclick = () => { state.audience = audience.textContent = o.firstChild.textContent; choices.innerHTML = ''; };
+  };
+  more.onclick = () => {
+    extra.innerHTML = `<div><label>Comment</label><div><input type="checkbox" checked id="comments"></div></div><div><label>Reuse of content</label><div><input type="checkbox" checked id="reuse"></div></div>
+      <div data-e2e="aigc_container"><div class="Switch__content" data-state="unchecked" id="ai" style="width:30px;height:16px;background:#ccc"></div></div>`;
+    ai.onclick = () => {
+      dialog('<div role="dialog">Label this post?<button>Cancel</button><button>Turn on</button></div>');
+      layer.querySelectorAll('button')[1].onclick = () => { state.ai = true; ai.dataset.state = 'checked'; close(); };
+    };
+  };
+  post.onclick = () => {
+    fetch('https://www.tiktok.com/pressed');
+    if (post.dataset.disabled !== 'false') return;
+    if (editor.innerText.includes('REFUSE')) { toast.textContent = 'Something went wrong. Please try again later.'; return; }
+    if (editor.innerText.includes('LIMIT')) { toast.textContent = 'You have reached the daily limit for posts.'; return; }
+    dialog('<div role="dialog">Continue to post?<button>Cancel</button><button><div>Post now</div></button></div>');
+    layer.querySelectorAll('button')[1].onclick = async () => {
+      const body = {
+        photos, files: state.files.length, uploaded: state.uploaded, text: editor.innerText, linked: [...editor.querySelectorAll('b')].map(b => b.textContent), title: photos ? headline.value : '',
+        audience: state.audience, comments: $('#comments') ? comments.checked : true, reuse: $('#reuse') ? reuse.checked : true, ai: state.ai,
+      };
+      const answer = await (await fetch('/tiktok/web/project/post/v1/?aid=1988', { method: 'POST', body: JSON.stringify(body) })).json();
+      if (answer.status_code) { close(); toast.textContent = "Couldn't post the video"; return; }
+      if (!body.text.includes('HIDDEN')) localStorage.posted = Math.floor(Date.now() / 1000);
+      if (body.text.includes('SLOW')) await new Promise(done => setTimeout(done, 2500));  // the question stays on the page all the time
+      if (!body.text.includes('STAY')) location.href = 'https://www.tiktok.com/tiktokstudio/content';
+    };
+  };
+}
+</script>

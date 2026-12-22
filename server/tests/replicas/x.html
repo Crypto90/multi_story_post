@@ -1,0 +1,61 @@
+<!doctype html><title>Compose / X</title>
+<div role="textbox" data-testid="tweetTextarea_0" contenteditable></div>
+<div role="dialog" id="dialog">
+  <div id="parts"><div data-testid="tweetTextarea_0" contenteditable role="textbox" style="min-height:30px;border:1px solid"></div></div>
+  <input type="file" data-testid="fileInput" multiple style="display:none">
+  <div data-testid="attachments" id="attachments"></div>
+  <button data-testid="addButton">+</button>
+  <button data-testid="tweetButton" id="send" aria-disabled="true">Post</button>
+</div>
+<div id="describe"></div>
+<div id="toasts"></div>
+<script>
+// Special words in the first file name and in the text trigger the problems. The answers to the requests come from the test.
+const $ = s => document.querySelector(s);
+let parts = 1, uploading = false, alt = '';
+// A list of suggestions stays open over the buttons as long as the cursor is behind a #word or @name.
+document.addEventListener('input', () => setTimeout(() => {
+  document.querySelector('#hints')?.remove();
+  const s = getSelection(), box = s.focusNode?.parentElement?.closest('[contenteditable]');
+  if (!box || !/(^|\s)[#@][\p{L}\p{M}\p{N}_.]+$/u.test((s.focusNode.textContent || '').slice(0, s.focusOffset))) return;
+  box.insertAdjacentHTML('afterend', '<div role="listbox" id="hints" style="position:absolute;width:600px;height:320px;background:#fff;z-index:3">suggestions</div>');
+}, 150));
+const refresh = () => send.setAttribute('aria-disabled', uploading || !($('#parts').innerText.trim() || attachments.children.length));
+const toast = html => { toasts.innerHTML = `<div data-testid="toast" role="alert"><span>${html}</span></div>`; setTimeout(() => { toasts.innerHTML = ''; }, 2500); };
+document.addEventListener('input', refresh);
+$('[data-testid=addButton]').onclick = () => $('#parts').insertAdjacentHTML('beforeend', `<div data-testid="tweetTextarea_${parts++}" contenteditable role="textbox" style="min-height:30px;border:1px solid"></div>`);
+$('[data-testid=fileInput]').onchange = e => {
+  uploading = true;
+  const files = [...e.target.files], name = files[0].name;
+  for (const f of files) { const m = document.createElement(f.type.startsWith('video') ? 'video' : 'img'); m.title = f.name; m.src = URL.createObjectURL(f); m.style.cssText = 'width:40px;height:40px'; attachments.append(m); }
+  attachments.insertAdjacentHTML('beforeend', '<div role="progressbar" style="width:9px;height:9px">.</div>'); refresh();
+  setTimeout(() => {
+    $('[role=progressbar]').remove(); uploading = false;
+    if (name.includes('late')) { attachments.innerHTML = ''; toast('Some of your media failed to upload.'); }
+    else if (name.includes('long')) { attachments.innerHTML = ''; toast('Your video is not supported: it is too long'); }
+    else if (name.includes('lost')) setTimeout(() => { attachments.lastElementChild.remove(); refresh(); }, 1000);  // X drops a picture without a word
+    else if (files.length === 1) attachments.insertAdjacentHTML('beforeend', '<a role="link" data-testid="altTextWrapper" href="#">Add description</a>');
+    refresh();
+  }, name.includes('late') ? 2500 : 600);
+};
+attachments.onclick = e => {
+  if (!e.target.dataset.testid) return;
+  describe.innerHTML = '<div role="dialog"><textarea data-testid="altTextInput" maxlength="1000"></textarea><button data-testid="endEditingButton">Save</button></div>';
+  describe.querySelector('button').onclick = () => { alt = describe.querySelector('textarea').value; describe.innerHTML = ''; };
+};
+send.onclick = async () => {
+  if (send.getAttribute('aria-disabled') === 'true') return;
+  const texts = [...document.querySelectorAll('#parts [contenteditable]')].map(e => e.innerText);
+  const files = attachments.querySelectorAll('img, video').length;
+  for (const [number, text] of texts.entries()) {
+    const answer = await fetch('/i/api/graphql/Ab-1_c/CreateTweet', { method: 'POST', body: JSON.stringify({ text, media: number ? 0 : files, alt }) });
+    const body = await answer.json().catch(() => ({}));
+    if (body.data?.create_tweet?.tweet_results?.result || /QUIET|TOAST|NOLINK/.test(text)) continue;
+    toast(/duplicate/.test(body.errors?.[0].message) ? 'Whoops! You already said that.' : "Something went wrong, but don’t fret — let’s give it another shot.");
+    return;
+  }
+  dialog.remove();
+  if (texts[0].includes('NOLINK')) toast('Your post was sent.');
+  else if (!texts[0].includes('QUIET')) toast('Your post was sent. <a href="/me/status/42">View</a>');
+};
+</script>

@@ -1,0 +1,17 @@
+{
+  "signed_out_url": "linkedin\\.com/(login|uas/login|authwall|signup)",
+  "cookies": ["button[action-type=\"DENY\"]", "button:text-is(\"Reject\")", "button:text-is(\"Ablehnen\")"],
+  "text": [".tiptap.ProseMirror[role=\"textbox\"]", ".ql-editor[contenteditable=\"true\"]"],
+  "start_post": ["button:has-text(\"Start a post\")", "[role=button]:has-text(\"Start a post\")", "button:has-text(\"Beitrag beginnen\")", "[role=button]:has-text(\"Beitrag beginnen\")"],
+  "add_media": ["button[aria-label=\"Add media\"]", "button[aria-label=\"Medien hinzufügen\"]"],
+  "file": ["#media-editor-file-selector__file-input", "[role=dialog] input[type=file]"],
+  "upload_error": ["[role=dialog] [role=alert]", "[role=dialog] .artdeco-inline-feedback--error"],
+  "media_next": ["button[aria-label=\"Next\"]", "button:text-is(\"Next\")", "button[aria-label=\"Weiter\"]", "button:text-is(\"Weiter\")"],
+  "alt_open": ["button:text-is(\"Alternative text\")", "button[aria-label*=\"alternative text\" i]", "button:text-is(\"Alternativtext\")", "button[aria-label*=\"alternativtext\" i]"],
+  "alt_text": "[role=dialog] textarea",
+  "alt_save": ["[role=dialog] button:text-is(\"Add\")", "[role=dialog] button:text-is(\"Hinzufügen\")"],
+  "crashed": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"Something went wrong|Etwas ist schiefgelaufen\", \"i\")",
+  "send": ["button.share-actions__primary-action", "button:text-is(\"Post\"):visible >> nth=-1", "button:text-is(\"Posten\"):visible >> nth=-1"],
+  "sent": ["[class*=\"toast\" i] a[href*=\"/feed/update/\"]", "[role=alert] a[href*=\"/feed/update/\"]"],
+  "toast": ["[class*=\"toast-item\"]", "[role=alert]"]
+}

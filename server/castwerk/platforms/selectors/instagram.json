@@ -1,0 +1,57 @@
+{
+  "signed_out_url": "/accounts/(login|emailsignup|signup)",
+  "check_url": "^[^?#]*(/challenge|/accounts/(suspended|disabled)|/auth_platform)",
+  "login_form": ["input[name=username]", "input[type=password]"],
+  "question": "[role=dialog] >> role=button[name=/^(Not now|Jetzt nicht)$/i]",
+  "popup": [
+    "[role=dialog]:has(img[src*=\"reels_nux_icon\"]) ._a9-z div > button",
+    "[role=dialog] >> role=button[name=/^OK$/i]",
+    "[role=dialog] >> role=button[name=/^(Not now|Jetzt nicht|Decline optional cookies|Optionale Cookies ablehnen)$/i]"
+  ],
+  "create": [
+    "a:has(svg[aria-label=\"New post\"])",
+    "[role=button]:has(svg[aria-label=\"New post\"])",
+    "a:has(svg[aria-label=\"Neuer Beitrag\"])",
+    "[role=button]:has(svg[aria-label=\"Neuer Beitrag\"])"
+  ],
+  "menu_post": [
+    "a:has(svg[aria-label=\"Post\"])",
+    "[role=button]:has(svg[aria-label=\"Post\"])",
+    "a:has(svg[aria-label=\"Beitrag\"])",
+    "[role=button]:has(svg[aria-label=\"Beitrag\"])"
+  ],
+  "dialog": "[role=dialog]:has(input[type=file])",
+  "file": ["[role=dialog] input[type=file][accept*=\"video/mp4\"]", "[role=dialog] input[type=file][multiple]"],
+  "upload_error": "[role=dialog] >> text=/(could ?n.t|could not|can.?t|cannot) be uploaded|not supported|nicht hochgeladen werden|nicht unterstützt/i",
+  "crop_menu": [
+    "[role=dialog] button:has(svg[aria-label=\"Select crop\"])",
+    "[role=dialog] [role=button]:has(svg[aria-label=\"Select crop\"])",
+    "[role=dialog] button:has(svg[aria-label*=\"uschn\"])"
+  ],
+  "crop_original": [
+    "[role=dialog] [role=button]:has(svg[aria-label=\"Photo outline icon\"])",
+    "[role=dialog] >> role=button[name=/^Original\\b/i]"
+  ],
+  "crop_portrait": [
+    "[role=dialog] [role=button]:has(svg[aria-label=\"Crop portrait icon\"])",
+    "[role=dialog] >> role=button[name=/^9:16/]"
+  ],
+  "next": "[role=dialog] >> role=button[name=/^(Next|Weiter)$/i]",
+  "caption": [
+    "[role=dialog] [contenteditable=true][role=textbox][data-lexical-editor=true]",
+    "[role=dialog] [contenteditable=true][aria-label^=\"Write a caption\"]"
+  ],
+  "alt_menu": "[role=dialog] >> role=button[name=/^(Accessibility|Barrierefreiheit)/i]",
+  "alt_input": [
+    "[role=dialog] :is(input, textarea)[placeholder^=\"Write alt text\"]",
+    "[role=dialog] :is(input, textarea)[placeholder*=\"lternativtext\"]"
+  ],
+  "form": "[role=dialog]",
+  "section": "[role=dialog] >> role=button[name=/^(Share to|Advanced settings|Teilen (auf|in)|Erweiterte Einstellungen)\\b/i]",
+  "threads_row": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"\\\\bThreads\\\\b\")",
+  "threads_switch": "[role=dialog] >> xpath=.//*[@type='checkbox' or @role='switch'][ancestor::div[count(.//*[@type='checkbox' or @role='switch'])=1 and not(.//*[@contenteditable='true' or @role='button']) and contains(., 'Threads') and not(contains(., 'AI ') or contains(., 'KI-')) and string-length(normalize-space(.)) < 200]]",
+  "ai_label_switch": "[role=dialog] >> xpath=.//*[@type='checkbox' or @role='switch'][ancestor::div[count(.//*[@type='checkbox' or @role='switch'])=1 and not(.//*[@contenteditable='true']) and (contains(., 'AI') or contains(., 'KI')) and (contains(., 'abel') or contains(., 'ennzeich') or contains(., 'AI info') or contains(., 'AI Info') or contains(., 'KI-Info') or contains(., 'Made with') or contains(., 'erstellt')) and not(contains(., 'Threads')) and string-length(normalize-space(.)) < 200]]",
+  "share": "[role=dialog] >> role=button[name=/^(Share|Teilen)$/i]",
+  "posted": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"^(your )?(post|reel) (has been )?shared|^dein(e)? (beitrag|reel) wurde geteilt\", \"i\")",
+  "post_failed": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"^(your |the )?(post|reel|video|photo) (could ?n.t|could not) be (shared|uploaded)|^dein (beitrag|reel|video) konnte nicht\", \"i\")"
+}

@@ -1,0 +1,22 @@
+{
+  "signed_out_url": "pinterest\\.[a-z.]+/(login|signup|\\?next=)",
+  "cookies": ["button:text-is(\"Reject all\")", "button:text-is(\"Alle ablehnen\")", "button:text-is(\"Accept all\")", "button:text-is(\"Alle akzeptieren\")"],
+  "file": "#storyboard-upload-input",
+  "upload_error": ["[data-test-id*=\"upload-error\"]", "[role=alert]:has-text(\"upload\")", "[role=alert]:has-text(\"hochgeladen\")"],
+  "title": "#storyboard-selector-title",
+  "text": ["[data-test-id=\"storyboard-description-field-container\"] [contenteditable=\"true\"]", "[contenteditable=\"true\"][aria-label*=\"Describe your Pin\" i]", "[contenteditable=\"true\"][aria-label*=\"Beschreib\" i]", "[contenteditable=\"true\"][role=\"combobox\"]", "div[contenteditable=\"true\"]"],
+  "link": "#WebsiteField",
+  "link_error": ["#WebsiteField-error", "[id*=\"WebsiteField\"][role=alert]"],
+  "board_open": ["[data-test-id=\"board-dropdown-select-button\"]", "button:has-text(\"Choose a board\")", "[role=button]:has-text(\"Choose a board\")", "button[aria-label^=\"Board \"]", "button[aria-label^=\"Pinnwand \"]", "button:has-text(\"Pinnwand auswählen\")", "[role=button]:has-text(\"Pinnwand auswählen\")"],
+  "board_search": ["#pickerSearchField", "[role=dialog] input[type=search]", "[role=dialog] input[aria-label*=\"Search\" i]"],
+  "board": ["[data-test-id=\"board-row-{board}\"]", "[data-test-id=\"boardWithoutSection\"] :text-is(\"{board}\")", "[role=dialog] :text-is(\"{board}\")", "[role=listbox] :text-is(\"{board}\")"],
+  "board_names": ["[data-test-id^=\"board-row-\"]", "[data-test-id=\"boardWithoutSection\"]"],
+  "board_chosen": ["[data-test-id=\"board-dropdown-select-button\"]:has-text(\"{board}\")", "button[aria-label*=\"{board}\"]", "button:has-text(\"{board}\")", "[role=button]:has-text(\"{board}\")"],
+  "more": ["button:has-text(\"More options\")", "button:has-text(\"Weitere Optionen\")"],
+  "alt_open": ["button:has-text(\"Alt text\")", "button:has-text(\"Alternativtext\")", "button:has-text(\"Alt-Text\")"],
+  "alt_text": ["#storyboard-selector-alt-text", "input[id*=\"alt\" i][id*=\"text\" i]", "textarea[id*=\"alt\" i][id*=\"text\" i]"],
+  "send": ["[data-test-id=\"storyboard-creation-nav-done\"] button", "button:text-is(\"Publish\"):visible >> nth=-1", "button:text-is(\"Veröffentlichen\"):visible >> nth=-1"],
+  "sent": [":text-matches(\"your pin has been published\", \"i\"):not([contenteditable] *, [contenteditable])", ":text-matches(\"pin wurde veröffentlicht\", \"i\"):not([contenteditable] *, [contenteditable])"],
+  "sent_link": ["[role=dialog] a[href*=\"/pin/\"]", "[data-test-id*=\"toast\"] a[href*=\"/pin/\"]", "[role=status] a[href*=\"/pin/\"]"],
+  "problem": ["[role=alert]", "[data-test-id*=\"toast\"]"]
+}

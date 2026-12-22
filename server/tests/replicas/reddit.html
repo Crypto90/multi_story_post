@@ -1,0 +1,81 @@
+<!doctype html><title>Submit to Reddit</title>
+<style>#consent{position:fixed;inset:0;background:#fffd;z-index:9} [role=dialog]{position:fixed;inset:80px;background:#eee;z-index:5}</style>
+<div id="consent"><button>Reject non-essential</button></div>
+<r-post-type-select></r-post-type-select>
+<faceplate-textarea-input name="title"></faceplate-textarea-input>
+<faceplate-textarea-input name="link" hidden></faceplate-textarea-input>
+<shreddit-composer><input type="file" id="decoy" multiple><div slot="rte" id="body" role="textbox" contenteditable="true" style="min-height:40px;border:1px solid"></div></shreddit-composer>
+<r-post-media-input hidden></r-post-media-input>
+<button id="reddit-post-flair-button">Add flair and tags</button>
+<r-post-flairs-modal hidden></r-post-flairs-modal>
+<r-post-form-submit-button id="submit-post-button"></r-post-form-submit-button>
+<div role="alert" id="notice" hidden>Rules of this community: no spam, flair is required</div>
+<div id="toasts"></div>
+<script>
+const $ = s => document.querySelector(s), sub = location.pathname.split('/')[2], state = { files: [], uploading: false, flair: '', nsfw: false, spoiler: false };
+const shadow = (el, html) => { const root = el.attachShadow({ mode: 'open' }); root.innerHTML = html; return root; };
+let type = 'TEXT';
+if (location.pathname.endsWith('/submit')) {
+  const tabs = shadow($('r-post-type-select'), ['TEXT:Text', 'IMAGE:Images & Video', 'LINK:Link'].map(t => t.split(':')).map(([v, n]) => `<button role="tab" data-select-value="${v}" ${sub === 'textonly' && v === 'IMAGE' ? 'disabled' : ''}>${n}</button>`).join(''));
+  const title = shadow($('[name=title]'), '<textarea name="title" maxlength="300"></textarea>').firstChild;
+  const link = shadow($('[name=link]'), '<textarea name="link"></textarea>').firstChild;
+  const media = shadow($('r-post-media-input'), '<input type="file" multiple accept="image/*,video/*" style="display:none"><div id="error" role="alert"></div>');
+  const send = shadow($('#submit-post-button'), '<button id="inner-post-submit-button" disabled>Post</button>').firstChild;
+  shadow($('shreddit-composer'), '<slot name="rte"></slot>');
+  const modal = shadow($('r-post-flairs-modal'), `<div role="dialog"><faceplate-radio-input tabindex="0">No flair</faceplate-radio-input><br><faceplate-radio-input tabindex="0">Show off</faceplate-radio-input><br>
+    <span id="more" hidden><faceplate-radio-input tabindex="0">Martial Arts</faceplate-radio-input><faceplate-radio-input tabindex="0">Art</faceplate-radio-input></span><button id="view-all-flairs-button">View all flairs</button><br>
+    <button role="switch" aria-checked="false" aria-label="Not Safe For Work (NSFW)">18+</button><button role="switch" aria-checked="false" aria-label="Spoiler">S</button><button id="post-flair-modal-apply-button">Add</button></div>`);
+  let linkOk = false;
+  const refresh = () => { send.disabled = state.uploading || !title.value.trim() || (type === 'LINK' && !linkOk) || (type === 'IMAGE' && !state.files.length); };
+  const choose = t => {
+    if (sub === 'textonly' && t === 'IMAGE') t = 'TEXT';
+    type = t; $('[name=link]').hidden = t !== 'LINK'; $('r-post-media-input').hidden = t !== 'IMAGE'; $('shreddit-composer').hidden = sub === 'nobody' && t !== 'TEXT';
+    tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.selectValue === t)); refresh();
+  };
+  tabs.addEventListener('click', e => e.target.dataset?.selectValue && choose(e.target.dataset.selectValue));
+  // The community "oldpage" ignores the type in the address, so the tab has to be pressed.
+  choose(sub === 'oldpage' ? 'TEXT' : new URLSearchParams(location.search).get('type') || 'TEXT');
+  title.oninput = refresh;
+  link.onblur = () => { linkOk = /^https?:/.test(link.value); refresh(); };
+  $('#decoy').onchange = () => { throw new Error('wrong input'); };
+  media.querySelector('input').onchange = e => {
+    const files = [...e.target.files];
+    if (files.some(f => f.name.startsWith('square'))) { media.querySelector('#error').textContent = 'Unsupported file'; return; }
+    state.uploading = true; refresh(); setTimeout(() => { state.files = files.map(f => f.name); state.uploading = false; refresh(); }, 800);
+  };
+  $('#consent button').onclick = () => $('#consent').remove();
+  $('#reddit-post-flair-button').hidden = sub === 'noflair';
+  $('#notice').hidden = sub !== 'strict';
+  $('#reddit-post-flair-button').onclick = () => { $('r-post-flairs-modal').hidden = false; };
+  modal.addEventListener('click', e => {
+    const el = e.target;
+    if (el.matches('faceplate-radio-input')) state.wanted = el.textContent;
+    if (el.id === 'view-all-flairs-button') { modal.querySelector('#more').hidden = false; el.remove(); }
+    if (el.matches('[role=switch]')) el.setAttribute('aria-checked', el.getAttribute('aria-checked') !== 'true');
+    if (el.id === 'post-flair-modal-apply-button') {
+      const [nsfw, spoiler] = [...modal.querySelectorAll('[role=switch]')].map(s => s.getAttribute('aria-checked') === 'true');
+      Object.assign(state, { flair: state.wanted || '', nsfw, spoiler }); $('r-post-flairs-modal').hidden = true;
+    }
+  });
+  send.onclick = () => {
+    const toast = text => { $('#toasts').innerHTML = `<faceplate-toast>${text}</faceplate-toast>`; };
+    if (title.value.includes('FAST')) return toast("You're doing that too much. Try again in 5 minutes.");
+    if (title.value.includes('BROKEN')) return toast('Something went wrong.');
+    if (title.value.includes('LATER')) return toast('Something went wrong. Please try again in a moment.');
+    if (title.value.includes('AUTOMOD')) return toast('Your post was blocked by AutoModerator.');
+    if (title.value.includes('QUOTE')) toast(`Sending “${title.value}” to r/${sub} …`);
+    if (title.value.includes('VANISH')) { location.href = `/r/${sub}/`; return; }  // the form is gone, and nothing says what became of the post
+    const body = $('shreddit-composer').hidden ? '' : $('#body').innerText;
+    fetch('https://www.reddit.com/sent?' + new URLSearchParams({ body: JSON.stringify({ sub, type, title: title.value, body, link: type === 'LINK' ? link.value : '', files: state.files, flair: state.flair, nsfw: state.nsfw, spoiler: state.spoiler }) }))
+      .then(() => new Promise(done => setTimeout(done, title.value.includes('QUOTE') ? 1500 : 0)))
+      .then(() => { location.href = type === 'TEXT' ? `/r/${sub}/comments/abc123/slug/` : type === 'LINK' ? `/r/${sub}/?created=t3_def456&createdPostType=LINK` : `/r/${sub}/?title=` + encodeURIComponent(title.value); });
+  };
+} else {
+  document.body.innerHTML = '<div id="feed"></div>';
+  // A post with this title from last week is always there.
+  const made = new URLSearchParams(location.search).get('title'), stamp = days => new Date(Date.now() - days * 864e5).toISOString().replace('Z', '000+0000');
+  for (const [t, link, days] of [['VANISH', '/r/x/comments/zzz/', 7], [made, '/r/x/comments/yyy/', 7], ...(made ? [[made, `/r/${sub}/comments/ghi789/video/`, 0]] : [])]) {
+    const post = document.createElement('shreddit-post'); post.textContent = t; post.setAttribute('post-title', t || ''); post.setAttribute('permalink', link); post.setAttribute('created-timestamp', stamp(days)); post.style.display = 'block'; feed.append(post);
+  }
+}
+</script>

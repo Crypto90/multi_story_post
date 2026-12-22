@@ -1,0 +1,62 @@
+<!doctype html><title>Threads</title>
+<style>body{margin:0} [role=dialog]{position:fixed;inset:60px 200px;background:#eee;overflow:auto} [role=button]{display:inline-block;padding:4px} [contenteditable]{min-height:30px;border:1px solid;white-space:pre-wrap} img,video{width:30px;height:30px} .pop{position:fixed;inset:300px 250px auto;background:#ccc;z-index:9}</style>
+<main id="main"><div role="button" id="create"><svg aria-label="Create" style="width:20px;height:20px"></svg></div>
+  <article>I can't post today. Not supported. <div role="button">Post</div></article></main>
+<div id="layer"></div><div id="toast"></div>
+<script>
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '', $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
+let topic = '', files = [], sent = 0;
+if (scene === 'signed-out') $('#main').innerHTML = '<a href="/login?show_choice_screen=false">Continue with Instagram</a>';
+else if (scene !== 'closed') setTimeout(() => open(new URLSearchParams(location.search).get('text')?.replace(/\p{Extended_Pictographic}/gu, '\ufffd') || ''), 500);
+$('#create') && ($('#create').onclick = () => open(''));
+
+const part = text => `<div class="part"><img alt="my picture"><div contenteditable="true" role="textbox">${text}</div></div>`;
+function open(text) {
+  $('#layer').innerHTML = `<div role="dialog"><h1>New thread</h1><div role="button" aria-label="Community or topic" id="topic">Community or topic</div><div id="parts">${part(text)}</div>
+    <input type="file" multiple style="display:none" accept="image/jpeg,image/png,video/mp4"><div id="media"></div><p id="problem"></p>
+    <div role="button" id="add" aria-disabled="true"><span>Add to thread</span></div><div role="button" id="go" aria-disabled="true"><span>Post</span></div></div>`;
+  $('#layer').oninput = refresh;
+  if (scene === 'preview') preview();
+  $('#add').onclick = () => { if (!$('#add').getAttribute('aria-disabled')) { $('#parts').insertAdjacentHTML('beforeend', part('')); refresh(); } };
+  $('input[type=file]').onchange = e => {
+    if (scene === 'bad-file') { $('#problem').textContent = 'This file could not be uploaded.'; return; }
+    files = [...e.target.files]; if (scene === 'loses-one') files.pop();
+    setTimeout(() => { for (const f of files) { const m = document.createElement(f.type.startsWith('video') ? 'video' : 'img'); m.src = URL.createObjectURL(f); $('#media').append(m); } refresh(); }, 500);
+  };
+  $('#topic').onclick = () => {
+    $('#layer').insertAdjacentHTML('beforeend', '<div class="pop"><input type="search" placeholder="Community or topic"><div id="hits"></div></div>');
+    $('.pop input').oninput = e => setTimeout(() => {
+      if (scene !== 'no-topics') $('#hits').innerHTML = `<div role="button"><span>${e.target.value} News</span></div><div role="button" id="hit"><span>${e.target.value}</span></div>`;
+      $('#hit') && ($('#hit').onclick = () => { topic = e.target.value; $('.pop').remove(); });
+    }, 300);
+  };
+  $('#parts').onclick = () => $('.pop') && $('.pop').remove();
+  $('#go').onclick = () => $('#go').getAttribute('aria-disabled') || send();
+  refresh();
+}
+// A link shows a preview with a picture. Own files take its place.
+function preview() {
+  const link = all('#parts [contenteditable]').some(e => /https?:/.test(e.innerText));
+  if (!link || files.length) $('#card')?.remove();
+  else if (!$('#card')) $('#media').insertAdjacentHTML('beforebegin', '<a id="card" href="#"><img alt="preview">example.com</a>');
+}
+function refresh() {
+  if (scene === 'preview') preview();
+  const texts = all('#parts [contenteditable]').map(e => e.innerText.trim()), ready = files.length || texts.every(Boolean);
+  for (const b of [$('#go'), $('#add')]) ready ? b.removeAttribute('aria-disabled') : b.setAttribute('aria-disabled', 'true');
+}
+async function send() {
+  const texts = all('#parts [contenteditable]').map(e => e.innerText.trim()), names = files.map(f => f.name);
+  $('#layer').innerHTML = ''; $('#toast').innerHTML = '<div role="status">Posting...</div>';  // closes at once, the upload goes on
+  if (scene === 'broken') { setTimeout(() => $('#toast').innerHTML = '<div role="alert">Something went wrong. Please try again.</div>', 500); return; }
+  if (scene === 'feed') $('#main').insertAdjacentHTML('beforeend', `<div data-pressable-container="true"><span>${texts[0]}</span></div>`);
+  for (let i = 0; i < texts.length; i++) {
+    await new Promise(r => setTimeout(r, 1200));
+    const reply = await fetch('/api/v1/media/configure_text_only_post/', { method: 'POST', body: JSON.stringify({ text: texts[i], files: i ? [] : names, topic, clicks: ++sent }) });
+    const answer = await reply.json();
+    if (scene === 'silent') { $('#toast').innerHTML = ''; return; }
+    if (!reply.ok || answer.status === 'fail') { $('#toast').innerHTML = "<div role=\"alert\">Couldn't post. Try again.</div>"; return; }
+  }
+  $('#toast').innerHTML = '<div role="status"><span>Posted</span> <a href="#">View</a></div>';
+}
+</script>

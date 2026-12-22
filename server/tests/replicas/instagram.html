@@ -1,0 +1,96 @@
+<!doctype html><title>Instagram</title>
+<style>body{margin:0} [role=dialog]{position:fixed;inset:60px 200px;background:#eee;overflow:auto} .top{z-index:9} svg{width:20px;height:20px} [role=button],a{display:inline-block;padding:4px} .off{display:none}</style>
+<nav>
+  <a class="_a6hd" href="#"><span aria-selected="false"><svg aria-label="Notifications"></svg></span></a>
+  <a class="_a6hd" href="#" id="create"><span aria-selected="false"><svg aria-label="New post"></svg></span><span>Create</span></a>
+  <a class="_a6hd off" href="#" id="menu"><svg aria-label="Post"></svg><span>Post</span></a>
+</nav>
+<article>Your post has been shared <button>Next</button><button>Share</button></article>
+<div id="layer"></div>
+<script>
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '', $ = s => document.querySelector(s);
+const layer = $('#layer'), hidden = {}, state = { files: [], crop: '1:1', location: '', alts: [], clicks: 0 };
+let step = '';
+const overlay = html => { const e = document.createElement('div'); e.setAttribute('role', 'dialog'); e.className = 'top'; e.innerHTML = html; document.body.append(e); return e; };
+
+if (scene === 'signed-out') document.body.innerHTML = '<form><input name="username"><input type="password"><button>Log in</button></form>';
+if (scene === 'popups') setTimeout(() => {
+  const e = overlay('<h2>Turn on Notifications</h2><div class="_a9-z"><button>Turn On</button><button>Not Now</button></div>');
+  e.querySelectorAll('button')[0].onclick = () => { throw Error('wrong button'); };
+  e.querySelectorAll('button')[1].onclick = () => e.remove();
+}, 1500);
+
+$('#create') && ($('#create').onclick = () => scene === 'no-menu' ? open() : $('#menu').classList.toggle('off'));
+$('#menu') && ($('#menu').onclick = open);
+
+function open() {
+  layer.innerHTML = `<div role="dialog" id="editor"><div class="_ac76"><div role="heading">Create new post</div></div>
+    <input type="file" style="display:none" multiple accept="image/avif,image/jpeg,image/png,video/mp4,video/quicktime"><div id="body">Drag photos and videos here</div></div>`;
+  $('#editor input').onchange = e => {
+    const picked = [...e.target.files];
+    state.files = picked.filter((_, n) => scene !== 'loses-one' || n !== 1).map(f => f.name);
+    setTimeout(() => crop(picked), 400);
+    if (scene === 'loses-one') setTimeout(() => $('#editor').insertAdjacentHTML('beforeend', `<div role="alert">${picked[1].name} could not be uploaded.</div>`), 700);
+  };
+}
+function head(title, action, next) {
+  $('._ac76').innerHTML = `<div role="heading">${title}</div><div role="button"><svg aria-label="Back"></svg></div><div role="button" id="go" aria-disabled="true"><span>${action}</span></div>`;
+  setTimeout(() => $('#go').removeAttribute('aria-disabled'), 600);
+  $('#go').onclick = () => $('#go').getAttribute('aria-disabled') || next();
+}
+function crop(files) {
+  if (scene === 'bad-file') { $('#body').textContent = 'This file could not be uploaded.'; return; }
+  head('Crop', 'Next', () => { $('#body').innerHTML = 'Filters'; head('Edit', 'Next', caption); });
+  $('#body').innerHTML = '<button id="crop"><svg aria-label="Select crop"></svg></button><div id="shapes"></div>';
+  $('#crop').onclick = () => {
+    if ($('#shapes').children.length) { $('#shapes').innerHTML = ''; return; }
+    const shapes = scene === 'only-portrait' ? [['9:16', 'Crop portrait icon']] : [['Original', 'Photo outline icon'], ['1:1', 'Crop square icon'], ['4:5', 'Crop portrait icon']];
+    setTimeout(() => { for (const [name, icon] of shapes) {
+      const b = document.createElement('div'); b.setAttribute('role', 'button'); b.innerHTML = `<span>${name}</span><svg aria-label="${icon}"></svg>`;
+      b.onclick = () => state.crop = name; $('#shapes').append(b);
+    } }, 300);
+  };
+  if (scene === 'popups' && files.some(f => f.type.startsWith('video'))) {
+    const e = overlay('<img src="/images/instagram/clips/reels_nux_icon.png"><p>Video posts are now shared as reels</p><div class="_a9-z"><div><span><button>Learn more</button></span></div><div><button>OK</button></div></div>');
+    e.querySelectorAll('button')[0].onclick = () => { throw Error('wrong button'); };
+    e.querySelectorAll('button')[1].onclick = () => e.remove();
+  }
+}
+function caption() {
+  $('#body').innerHTML = `<div contenteditable="true" role="textbox" data-lexical-editor="true" aria-label="Write a caption..." style="min-height:40px;white-space:pre-wrap"></div>
+    <input placeholder="Add location" id="location"><div id="rows">
+    <div id="sharing"><div><span>Share on Threads</span><input type="checkbox" id="threads" role="switch" checked></div></div>
+    <div id="advanced"><div><span>Add AI label</span><div role="switch" aria-checked="false" id="ai" onclick="ai.setAttribute('aria-checked', ai.getAttribute('aria-checked') !== 'true')">o</div></div></div></div>
+    <div role="button" id="access"><span>Accessibility</span></div><div id="alts"></div>`;
+  if (scene.startsWith('two-ai')) $('#rows').insertAdjacentHTML('afterbegin', `<div><div><span>${scene === 'two-ai' ? 'Translate your voice with Meta AI into other languages' : 'Label for voices of Meta AI'}</span>
+    <div role="switch" aria-checked="false" id="voice" onclick="voice.setAttribute('aria-checked', 'true')">o</div></div></div>`);
+  if (scene === 'no-threads') $('#sharing').remove();
+  if (scene === 'odd-threads') $('#sharing').innerHTML = '<div><span>Share on Threads</span><div id="odd">on</div></div>';
+  if (scene === 'stuck-threads') $('#threads').onclick = () => false;
+  if (scene === 'no-ai') $('#advanced').remove();
+  if (scene === 'sections') for (const [id, name] of [['#sharing', 'Share to'], ['#advanced', 'Advanced settings']]) {  // closed, and the first click is ignored
+    const box = $(id), rows = [...box.children], b = document.createElement('div'); let n = 0;
+    b.setAttribute('role', 'button'); b.innerHTML = `<span>${name}</span>`; box.replaceChildren(b);
+    b.onclick = () => { n++; if (n > 1 && n % 2 === 0) box.append(...rows); else rows.forEach(r => r.remove()); };
+    hidden[id] = rows[0].querySelector('[role=switch]');
+  }
+  let presses = 0;
+  $('#access').onclick = () => { if (++presses === 2) $('#alts').innerHTML = state.files.filter(f => /jpg|png/.test(f)).map(() => '<input placeholder="Write alt text...">').join(''); };
+  head('Create new post', 'Share', share);
+}
+async function share() {
+  const body = JSON.stringify({ ...state, clicks: ++state.clicks, caption: $('[contenteditable]').innerText, location: $('#location').value,
+    voice: $('#voice')?.getAttribute('aria-checked'), threads: ($('#threads') || hidden['#sharing'])?.checked, ai: ($('#ai') || hidden['#advanced'])?.getAttribute('aria-checked') === 'true', alts: [...document.querySelectorAll('#alts input')].map(e => e.value) });
+  $('._ac76').innerHTML = ''; $('#body').innerHTML = '<div role="heading">Sharing</div>';
+  for (let i = 0; i < 5; i++) {
+    const reply = await fetch('/api/v1/media/configure_to_test/', { method: 'POST', body }).catch(() => ({ ok: false, text: () => '{}' }));
+    const answer = JSON.parse((await reply.text()).replace('for (;;);', '') || '{}');
+    if ((answer.payload || {}).statusCode === 202) { await new Promise(r => setTimeout(r, 300)); continue; }
+    if (scene === 'vanish') { layer.innerHTML = ''; return; }
+    if (scene === 'again' && !reply.ok) { await new Promise(r => setTimeout(r, 300)); continue; }
+    if (scene === 'polls' && (reply.status === 202 || !reply.ok)) { await new Promise(r => setTimeout(r, 1000)); continue; }
+    $('#body').innerHTML = reply.ok ? '<h1>Post shared</h1><p>Your post has been shared.</p>' : '<h1>Something went wrong</h1><p>Your post could not be shared.</p>';
+    return;
+  }
+}
+</script>

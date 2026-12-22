@@ -1,0 +1,32 @@
+{
+  "signed_out_url": "/(i/flow/)?login|/account/access",
+  "soft_breaks": false,
+  "text": [
+    "[role=dialog] [data-testid=\"tweetTextarea_{n}\"]",
+    "[role=dialog] :nth-match(textarea[aria-label*=\"happening\" i], {position})",
+    "[role=dialog] :nth-match([role=textbox][contenteditable=true]:not([data-testid]), {position})"
+  ],
+  "file": [
+    "[role=dialog] input[data-testid=fileInput]",
+    "[role=dialog] input[type=file]:not([data-testid])"
+  ],
+  "add_part": "[role=dialog] [data-testid=addButton]",
+  "attachment": "[role=dialog] [data-testid=attachments] :is(img, video)",
+  "uploading": "[role=dialog] [data-testid=attachments] [role=progressbar]",
+  "upload_error": [
+    "[data-testid=toast]:has(:text-matches(\"failed|(could ?n.t|could not|cannot|can.t) be (uploaded|processed)|not supported|unsupported|too (long|large)\", \"i\"))",
+    "[data-testid=toast]:has(:text-matches(\"fehlgeschlagen|nicht (hochgeladen|verarbeitet|unterstützt)|zu (lang|groß)\", \"i\"))",
+    "[role=dialog] [data-testid=attachments] :text-matches(\"could not be uploaded|nicht hochgeladen\", \"i\")"
+  ],
+  "alt_button": "[role=dialog] :is([data-testid=altTextWrapper], [data-testid=altTextButton], [data-testid=altTextLabel])",
+  "alt_input": "[data-testid=altTextInput]",
+  "alt_save": "[data-testid=endEditingButton]",
+  "send": [
+    "[role=dialog] [data-testid=tweetButton]",
+    "[role=dialog] button:not([data-testid]):text-is(\"Post\")",
+    "[role=dialog] button:not([data-testid]):text-is(\"Posten\")",
+    "[role=dialog] button:not([data-testid]):text-is(\"Post all\")"
+  ],
+  "sent": "[data-testid=toast] a[href*=\"/status/\"]",
+  "toast": "[data-testid=toast]"
+}

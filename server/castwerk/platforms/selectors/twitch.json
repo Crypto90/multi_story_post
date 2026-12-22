@@ -1,0 +1,71 @@
+{
+  "story_app": {
+    "package": "tv.twitch.android.app",
+    "share": false,
+    "start_seconds": 10,
+    "steps": [
+      {
+        "name": "question of the app",
+        "find": ["match=(?i)not now|maybe later|no thanks|nicht jetzt|vielleicht später|später|nein danke"],
+        "seconds": 2,
+        "optional": true
+      },
+      {
+        "name": "Create",
+        "find": ["desc=Create", "desc=Erstellen", "descmatch=(?i)create.*|erstellen.*|(inhalt|beitrag) erstellen", "match=(?i)create|erstellen"],
+        "at": [0.5, 0.978]
+      },
+      {
+        "name": "Story",
+        "find": ["match=(?i)(create |post |share |add )?(a )?story|(eine )?story( erstellen| posten| teilen| hinzufügen)?", "descmatch=(?i)(create |post |share |add )?(a )?story|(eine )?story( erstellen| posten| teilen| hinzufügen)?"],
+        "at": [0.5, 0.833],
+        "wait": 4
+      },
+      {
+        "name": "permission for the camera",
+        "find": ["id=com.android.permissioncontroller:id/permission_allow_foreground_only_button", "id=com.android.permissioncontroller:id/permission_allow_button", "match=(?i)while using the app|allow|bei nutzung der app|zulassen|erlauben"],
+        "seconds": 2,
+        "optional": true
+      },
+      {
+        "name": "permission for the microphone",
+        "find": ["id=com.android.permissioncontroller:id/permission_allow_foreground_only_button", "id=com.android.permissioncontroller:id/permission_allow_button", "match=(?i)while using the app|allow|bei nutzung der app|zulassen|erlauben"],
+        "seconds": 2,
+        "optional": true
+      },
+      {
+        "name": "Gallery",
+        "find": ["descmatch=(?i).*(gallery|camera roll|photo library|album|galerie|aufnahmen|mediathek).*", "match=(?i)gallery|camera roll|album|galerie|aufnahmen"],
+        "at": [0.954, 0.047],
+        "wait": 3
+      },
+      {
+        "name": "permission for the pictures",
+        "find": ["id=com.android.permissioncontroller:id/permission_allow_all_button", "id=com.android.permissioncontroller:id/permission_allow_button", "match=(?i)allow all|allow|alle zulassen|zulassen|erlauben"],
+        "seconds": 2,
+        "optional": true
+      },
+      {
+        "name": "newest picture",
+        "find": ["id=com.google.android.providers.media.module:id/icon_thumbnail", "id=com.android.providers.media.module:id/icon_thumbnail", "descmatch=(?i)(photo|video) taken on .*|(foto|video) aufgenommen am .*"],
+        "seconds": 3,
+        "at": [0.065, 0.599],
+        "wait": 4
+      },
+      {
+        "name": "Next",
+        "find": ["match=(?i)next|done|weiter|fertig"],
+        "seconds": 2,
+        "optional": true,
+        "wait": 3
+      },
+      {
+        "name": "Share story",
+        "find": ["match=(?i)(share|post|publish)( (to )?(my |your )?story| now)?|(story |jetzt )?(teilen|posten|veröffentlichen)", "descmatch=(?i)(share|post|publish)( (to )?(my |your )?story| now)?|(story |jetzt )?(teilen|posten|veröffentlichen)"],
+        "at": [0.463, 0.974],
+        "commit": true,
+        "wait": 12
+      }
+    ]
+  }
+}

@@ -1,0 +1,103 @@
+<!doctype html><title>Channel content - YouTube Studio</title>
+<style>
+ytcp-uploads-dialog, ytcp-video-share-dialog, ytcp-feature-discovery-dialog, ytcp-playlist-dialog, .ask { display: block; position: fixed; inset: 20px 200px; background: #fff; border: 1px solid; padding: 10px; overflow: auto }
+ytcp-feature-discovery-dialog, ytcp-playlist-dialog, .ask { inset: 60px 260px; z-index: 5 }
+tp-yt-iron-dropdown { display: block; position: fixed; inset: 20px 200px; z-index: 4; background: #eee9 }
+[contenteditable] { white-space: pre-wrap; border: 1px solid; min-height: 20px } tp-yt-paper-radio-button, ytcp-button, tp-yt-paper-checkbox { display: inline-block; padding: 4px; border: 1px solid }
+section { display: none } section.on { display: block }
+</style>
+<button id="create-icon" aria-label="Create">Create</button><div id="menu"></div>
+<ytcp-video-row>An older video <span>Processing abandoned: the video could not be processed</span></ytcp-video-row><div id="layer"></div>
+<script>
+const $ = s => document.querySelector(s), params = new URLSearchParams(location.search);
+const state = { kids: null, visibility: null, percent: 0, page: 0, playlists: [], ai: false, title: '', description: '' };
+const radio = (name, text) => `<tp-yt-paper-radio-button name="${name}" aria-checked="false">${text}</tp-yt-paper-radio-button>`;
+
+document.querySelector('#create-icon').onclick = () => {
+  menu.innerHTML = '<tp-yt-paper-item>Upload videos</tp-yt-paper-item><tp-yt-paper-item>Go live</tp-yt-paper-item>';
+  menu.firstChild.onclick = open;
+};
+function open() {
+  menu.innerHTML = '';
+  layer.innerHTML = '<ytcp-uploads-dialog><input type="file" name="Filedata" style="display:none"><p>Drag and drop video files to upload</p></ytcp-uploads-dialog>';
+  $('input[type=file]').onchange = e => details(e.target.files[0]);
+}
+// What the server says to a change comes from the test. Studio saves a draft all the time, and only one request makes it public.
+const save = more => fetch('/youtubei/v1/video_manager/metadata_update?alt=json', { method: 'POST', body: JSON.stringify({ ...state, tags: $('#text-input')?.value || '', ...more }) });
+// Escape closes the upload window, unless a list lies on top of it.
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if ($('tp-yt-iron-dropdown')) $('tp-yt-iron-dropdown').remove(); else layer.innerHTML = '';
+});
+
+function details(file) {
+  if (file.name.includes('limit')) { $('ytcp-uploads-dialog p').textContent = 'Daily upload limit reached. You can upload more videos in 24 hours.'; return; }
+  if (file.name.includes('verify')) { $('ytcp-uploads-dialog p').textContent = "Verify it's you. To continue, confirm your identity."; return; }
+  $('ytcp-uploads-dialog').innerHTML = `
+    <section class="on"><div id="title-textarea"><div id="textbox" contenteditable>${file.name.replace(/\.\w+$/, '')}</div></div>
+      <div id="description-textarea"><div id="textbox" contenteditable></div></div>
+      <ytcp-video-metadata-playlists><ytcp-text-dropdown-trigger><button>Select</button></ytcp-text-dropdown-trigger></ytcp-video-metadata-playlists>
+      ${radio('VIDEO_MADE_FOR_KIDS_MFK', "Yes, it's made for kids")}${radio('VIDEO_MADE_FOR_KIDS_NOT_MFK', "No, it's not made for kids")}
+      <ytcp-button id="toggle-button">Show more</ytcp-button><div id="more"></div></section>
+    <section>Video elements</section><section>Checks</section>
+    <section>${radio('PRIVATE', 'Private')}${radio('UNLISTED', 'Unlisted')}${radio('PUBLIC', 'Public')}</section>
+    <a href="https://youtu.be/AbCdEfGhIjK">https://youtu.be/AbCdEfGhIjK</a>
+    <ytcp-video-upload-progress><span class="progress-label"></span></ytcp-video-upload-progress>
+    <ytcp-button id="next-button">Next</ytcp-button><ytcp-button id="done-button" style="display:none">Publish</ytcp-button>`;
+  const [title, description] = document.querySelectorAll('#textbox');
+  for (const box of [title, description]) {
+    // As on the real page, a # opens a list of hashtags that lies over the buttons.
+    box.oninput = () => {
+      state[box === title ? 'title' : 'description'] = box.innerText;
+      $('tp-yt-iron-dropdown')?.remove();
+      if (/#\S*$/.test(box.innerText)) document.body.insertAdjacentHTML('beforeend', '<tp-yt-iron-dropdown>#suggestion</tp-yt-iron-dropdown>');
+    };
+  }
+  for (const r of document.querySelectorAll('tp-yt-paper-radio-button')) r.onclick = () => {
+    for (const other of r.parentNode.querySelectorAll('tp-yt-paper-radio-button')) other.setAttribute('aria-checked', other === r);
+    const name = r.getAttribute('name');
+    if (name.includes('KIDS')) state.kids = !name.includes('NOT'); else state.visibility = name;
+  };
+  $('ytcp-text-dropdown-trigger').onclick = () => {
+    layer.insertAdjacentHTML('beforeend', '<ytcp-playlist-dialog><tp-yt-paper-checkbox><span>Let\'s Plays</span></tp-yt-paper-checkbox><tp-yt-paper-checkbox><span>Let\'s Plays 2</span></tp-yt-paper-checkbox><ytcp-button id="save-button">Done</ytcp-button></ytcp-playlist-dialog>');
+    for (const box of document.querySelectorAll('tp-yt-paper-checkbox')) box.onclick = () => state.playlists.push(box.textContent);
+    $('#save-button').onclick = () => $('ytcp-playlist-dialog').remove();
+  };
+  $('#toggle-button').onclick = () => {
+    more.innerHTML = `<div id="tags-container"><input id="text-input" aria-label="Tags"></div>${radio('VIDEO_HAS_ALTERED_CONTENT_YES', 'Yes')}`;
+    $('[name=VIDEO_HAS_ALTERED_CONTENT_YES]').onclick = e => { if (state.title.includes('STUCK')) return; state.ai = true; e.target.setAttribute('aria-checked', 'true'); };
+  };
+  const timer = setInterval(() => {
+    const label = $('.progress-label');
+    if (!label) { clearInterval(timer); return; }
+    if (state.percent < 50 || state.page === 3) state.percent += state.page === 3 ? 5 : 10;  // never done before the last page, so that nobody can forget to wait
+    label.textContent = state.percent < 100 ? `Uploading ${state.percent}% ... 1 minute left` : state.title.match(/ENDS (.*)/)?.[1] || 'Upload complete ... Processing will begin shortly';
+  }, 350);
+  $('#next-button').onclick = () => {
+    if (state.kids === null) return;
+    const pages = document.querySelectorAll('section');
+    pages[state.page].className = ''; pages[++state.page].className = 'on';
+    if (state.page === 1) {
+      layer.insertAdjacentHTML('beforeend', '<ytcp-feature-discovery-dialog>New: end screens<button>Got it</button></ytcp-feature-discovery-dialog>');
+      $('ytcp-feature-discovery-dialog button').onclick = () => $('ytcp-feature-discovery-dialog').remove();
+    }
+    if (state.page === 3) { $('#next-button').style.display = 'none'; $('#done-button').style.display = 'inline-block'; }
+  };
+  $('#done-button').onclick = () => {
+    fetch('https://studio.youtube.com/pressed'); state.arrived = state.percent;
+    if (!state.visibility) return;
+    if (state.title.includes('VERBOTEN')) { layer.insertAdjacentHTML('beforeend', '<div class="ask">This video violates our Community Guidelines.</div>'); return; }
+    if (state.title.includes('OOPS')) { layer.insertAdjacentHTML('beforeend', '<div class="ask">Oops, something went wrong.</div>'); return; }
+    if (state.title.includes('CLOSED')) { save({}); layer.innerHTML = ''; return; }
+    $('#done-button').style.display = 'none';
+    setTimeout(() => {
+      layer.insertAdjacentHTML('beforeend', "<div class=\"ask\" role=\"dialog\">We're still checking your content<button>Cancel</button><button>Publish anyway</button></div>");
+      document.querySelectorAll('.ask button')[1].onclick = async () => {
+        await save({ draftState: { operation: 'MDE_DRAFT_STATE_UPDATE_OPERATION_REMOVE_DRAFT_STATE' } });
+        layer.innerHTML = state.title.includes('SILENT') ? '' : '<ytcp-video-share-dialog>Video published <a href="https://youtu.be/AbCdEfGhIjK?feature=share">link</a></ytcp-video-share-dialog>';
+      };
+    }, 2200);
+  };
+}
+if (params.get('d') === 'ud') open();
+</script>

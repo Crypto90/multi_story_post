@@ -1,0 +1,72 @@
+<!doctype html><title>Share | LinkedIn</title>
+<style>[role=dialog]{border:1px solid;padding:9px} .editor{min-height:60px;border:1px solid} .editor p{margin:0;min-height:1em}</style>
+<div id="app"></div><div id="toasts"></div>
+<script>
+const $ = s => document.querySelector(s), app = $('#app'), cookies = document.cookie, path = location.pathname;
+const german = cookies.includes('lang=de'), quill = cookies.includes('editor=quill'), t = (en, de) => german ? de : en;
+const company = path.startsWith('/company/') ? path.split('/')[2] : '';
+document.execCommand('defaultParagraphSeparator', false, 'p');
+let files = [], alt = '', uploading = false;
+// The real page reacts to the click event itself, a real mouse does nothing.
+const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
+const toast = html => { $('#toasts').innerHTML = `<div class="artdeco-toast-item">${html}</div>`; };
+
+function composer() {
+  app.innerHTML = `<div role="dialog"><div class="editor ${quill ? 'ql-editor' : 'tiptap ProseMirror'}" role="textbox" contenteditable="true"><p><br></p></div>
+    <div id="media"></div><button aria-label="${t('Add media', 'Medien hinzufügen')}" id="add"></button>
+    <button disabled>${t('Post', 'Posten')}</button><button id="send" disabled>${t('Post', 'Posten')}</button></div>`;
+  const editor = $('.editor'), refresh = () => {
+    $('#add').hidden = !!editor.innerText.trim() || !!files.length;  // only there while the composer is empty
+    $('#send').disabled = uploading || !(editor.innerText.trim() || files.length) || editor.innerText.length > 3000;
+  };
+  if (files.length) $('#media').textContent = files.length + ' files';
+  editor.oninput = refresh;
+  editor.addEventListener('keydown', e => {  // a list of suggestions is open right behind # and @
+    const s = getSelection();
+    if (e.key === 'Enter' && s.anchorNode.nodeType === 3 && /[#@]\w+$/.test(s.anchorNode.data.slice(0, s.anchorOffset))) { e.preventDefault(); document.execCommand('insertText', false, 'SUGGESTION'); }
+  });
+  inert($('#add'), () => {
+    const input = document.createElement('input'); input.type = 'file'; input.multiple = true;
+    input.onchange = () => { files = [...input.files].map(f => f.name); input.remove(); editMedia(); };
+    if (company) { input.id = 'media-editor-file-selector__file-input'; input.style.display = 'none'; app.innerHTML = '<div role="dialog">Select files to begin</div>'; app.firstChild.append(input); } else input.click();
+  });
+  inert($('#send'), publish);
+  refresh();
+}
+function editMedia() {
+  if (files.some(f => f.startsWith('square'))) { app.innerHTML = '<div role="dialog"><p role="alert">Upload failed</p></div>'; return; }
+  app.innerHTML = `<div role="dialog">Editor<button id="alt">${t('Alternative text', 'Alternativtext')}</button><span id="panel"></span><button id="next" disabled>${t('Next', 'Weiter')}</button></div>`;
+  setTimeout(() => {
+    if (!$('#next')) return;
+    if (cookies.includes('loses-one')) $('[role=dialog]').insertAdjacentHTML('beforeend', `<p role="alert">${files.at(-1)} could not be uploaded</p>`);
+    $('#next').disabled = cookies.includes('loses-one') && files.length < 2;
+  }, 500);
+  inert($('#next'), composer);
+  inert($('#alt'), () => {
+    if (cookies.includes('crash=1')) { files = []; app.innerHTML = '<div role="dialog"><h2>Something went wrong</h2></div>'; return; }
+    $('#panel').innerHTML = `<textarea></textarea><button>${t('Add', 'Hinzufügen')}</button>`;
+    inert($('#panel button'), () => { alt = $('#panel textarea').value; $('#panel').innerHTML = ''; });
+  });
+}
+function publish() {
+  const body = [...$('.editor').children].map(p => p.innerText.replace(/\n$/, '').trimEnd()), text = body.join('\n');
+  if (text.includes('DUPLICATE')) return toast('Unable to share: this is a duplicate of your last post. <a href="/feed/update/urn:li:share:11/">View post</a>');
+  if (text.includes('WRONG')) return toast('Something went wrong. Please try again.');
+  if (text.includes('SILENT')) return;
+  const said = decodeURIComponent((cookies.match(/said=([^;]+)/) || [])[1] || '');
+  if (said) toast(said);
+  if (text.includes('BREAKS')) { app.innerHTML = ''; setTimeout(() => toast('Something went wrong. Your post was not created.'), 2000); return; }
+  const video = files.some(f => f.endsWith('.mp4')), link = ' <a href="/feed/update/urn:li:share:77/?utm=x">View post</a>';
+  if (!text.includes('LINGER')) app.innerHTML = '';
+  if (video) document.body.insertAdjacentHTML('beforeend', '<div role="progressbar" style="width:99px;height:9px;background:red">.</div>');
+  setTimeout(() => {
+    $('[role=progressbar]')?.remove();
+    app.innerHTML = '';
+    fetch('https://www.linkedin.com/sent?' + new URLSearchParams({ body: JSON.stringify({ company, body, files, alt }) }));
+    if (text.includes('NEWBOX')) { files = []; composer(); } else toast('Post successful.' + (text.includes('NOLINK') ? '' : link));
+  }, text.includes('SLOW') ? 7000 : video ? 5000 : text.includes('LINGER') ? 2000 : 200);
+}
+if (company && path.endsWith('/admin/page-posts/published/')) { app.innerHTML = '<div role="button">Start a post</div>'; inert(app.firstChild, composer); }
+else if (company) app.innerHTML = '<h1>Public page</h1>';
+else if (!path.startsWith('/checkpoint')) setTimeout(composer, 600);
+</script>
