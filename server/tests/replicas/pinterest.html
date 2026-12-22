@@ -1,0 +1,60 @@
+<!doctype html><title>Create Pin</title>
+<style>#consent{position:fixed;inset:0;background:#fffd;z-index:9} [role=dialog]{border:1px solid;padding:9px} [contenteditable]{min-height:30px;border:1px solid}</style>
+<div id="consent"><button>Accept all</button></div>
+<input type="search" aria-label="Search" id="site-search">
+<nav><button>Publish</button><div>Pin drafts (<span id="drafts">0</span>)</div></nav>
+<div id="app"></div><div id="toasts"></div>
+<script>
+const $ = s => document.querySelector(s), german = document.cookie.includes('lang=de'), t = (en, de) => german ? de : en;
+const noAlt = document.cookie.includes('noalt=1'), boards = ['Kunst', 'Kunst und Musik', 'Rezepte "süß"'];
+let file = '', busy = false, board = '', linkOk = true;
+$('#consent button').onclick = () => $('#consent').remove();
+$('nav button').textContent = t('Publish', 'Veröffentlichen');
+$('nav button').onclick = () => { app.innerHTML = ''; };  // the wrong button with the same name throws the draft away
+setTimeout(() => {  // the editor starts long after the page
+  app.innerHTML = `<input type="file" id="storyboard-upload-input" accept="image/*,video/*" style="display:none"><div id="preview"></div>
+    <input id="storyboard-selector-title" maxlength="100" disabled><div id="text"></div><input id="WebsiteField" disabled><div id="link-error"></div>
+    <div id="picker"><button id="board">${t('Choose a board', 'Pinnwand auswählen')}</button></div><div id="list"></div>
+    ${noAlt ? '' : `<button id="more">${t('More options', 'Weitere Optionen')}</button><div id="extra"></div>`}
+    <button id="publish" disabled>${t('Publish', 'Veröffentlichen')}</button>`;
+  const refresh = () => { $('#publish').disabled = busy || !file || !board || !linkOk; };
+  $('#storyboard-upload-input').onchange = e => {
+    file = e.target.files[0].name;
+    if (file.startsWith('square')) { file = ''; $('#toasts').innerHTML = '<div role="alert">Your file could not be uploaded</div>'; return; }
+    busy = true; refresh();
+    setTimeout(() => {
+      drafts.textContent = 1; $('#storyboard-selector-title').disabled = $('#WebsiteField').disabled = false;
+      $('#text').innerHTML = `<div contenteditable="true" role="combobox" aria-label="${t('Describe your Pin', 'Beschreibe deinen Pin')}"></div>`;
+    }, 400);
+    if (file.startsWith('late')) setTimeout(() => { $('#toasts').innerHTML = '<div role="alert">Your video could not be uploaded. Please try again.</div>'; }, 1500);
+    else setTimeout(() => { busy = false; refresh(); }, 1500);
+  };
+  $('#WebsiteField').oninput = () => { linkOk = false; refresh(); };  // checked when the field loses the focus
+  $('#WebsiteField').onblur = e => { linkOk = !e.target.value.includes('spam'); $('#link-error').innerHTML = linkOk ? '' : '<div id="WebsiteField-error" role="alert">Not a valid address</div>'; refresh(); };
+  $('#board').onclick = () => {
+    $('#list').innerHTML = '<div role="dialog"><input id="pickerSearchField"><div id="rows"></div><button>Create board</button></div>';
+    const show = () => {
+      $('#rows').innerHTML = '';
+      for (const name of boards.filter(b => b.toLowerCase().includes($('#pickerSearchField').value.toLowerCase()))) {
+        const row = document.createElement('div'); row.dataset.testId = 'boardWithoutSection'; row.innerHTML = '<div role="button"></div>'; row.firstChild.textContent = name;
+        row.onclick = () => { board = name; $('#board').textContent = 'Board ' + name; $('#list').innerHTML = ''; refresh(); };
+        $('#rows').append(row);
+      }
+    };
+    $('#pickerSearchField').oninput = () => setTimeout(show, 300); show();
+  };
+  if (!noAlt) $('#more').onclick = () => { $('#extra').innerHTML = '<input id="storyboard-selector-alt-text" maxlength="500">'; };
+  $('#publish').onclick = () => {
+    const title = $('#storyboard-selector-title').value;
+    if (title.includes('SPAM')) { $('#toasts').innerHTML = '<div role="alert">Sorry! We blocked this Pin because it may be spam.</div>'; return; }
+    if (title.includes('SILENT')) return;
+    if (title.includes('VAGUE')) { $('#toasts').innerHTML = '<div role="alert">Your Pin could not be published. Please try again.</div>'; return; }
+    if (title.includes('GONE')) { app.innerHTML = ''; return; }
+    fetch('https://www.pinterest.com/sent?' + new URLSearchParams({ body: JSON.stringify({ file, title, text: $('#text [contenteditable]').innerText, link: $('#WebsiteField').value, board, alt: $('#storyboard-selector-alt-text')?.value || '' }) }));
+    app.innerHTML = '';
+    if (title.includes('ADDRESS')) { location.href = '/pin/98765/?created=1'; return; }
+    $('#toasts').innerHTML = `<div data-test-id="toast">Publishing “${title}” to ${board} …</div>`;
+    setTimeout(() => { $('#toasts').innerHTML = `<div role="dialog"><h2>${t('Your Pin has been published!', 'Dein Pin wurde veröffentlicht!')}</h2>${title.includes('NOLINK') ? '' : '<a href="/pin/123456/?from=x">View</a>'}</div>`; }, 1500);
+  };
+}, 1500);
+</script>

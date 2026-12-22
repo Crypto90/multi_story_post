@@ -1,0 +1,73 @@
+<!doctype html><title>Ko-fi</title>
+<style>.zero{height:0;overflow:hidden} .menu{display:none} .open .menu{display:block} .swal2-container{position:fixed;inset:0;background:#fffc;z-index:9} #consent{position:fixed;inset:0;background:#fffd;z-index:20}</style>
+<div id="consent"><button>Accept all</button></div>
+<img alt="avatar" style="width:20px;height:20px">
+<input type="file" accept="image/*" id="avatar">
+<div id="app"></div>
+<script>
+const $ = s => document.querySelector(s), page = location.pathname.toLowerCase(), member = !location.pathname.includes('stranger');
+$('#consent button').onclick = () => $('#consent').remove();
+$('#avatar').onchange = () => { document.title = 'wrong input'; throw new Error('wrong input'); };
+// Some editors close whatever the answer is, so only the answer itself says whether there is a post.
+const sent = body => fetch('https://ko-fi.com/sent?' + new URLSearchParams({ body: JSON.stringify(body) }), { method: 'POST' }).catch(() => null);
+const statistics = () => { navigator.sendBeacon('/beacon', 'x'); fetch('/cdn-cgi/rum?', { method: 'POST', body: '{}' }); };
+const blocked = () => { document.body.innerHTML = '<h1>Ko-fi is getting a lot of traffic right now</h1>'; };
+// Some buttons only listen to the click event itself and ignore the mouse.
+const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
+const thumbnail = file => { const img = document.createElement('img'); img.src = URL.createObjectURL(file); img.title = file.name; img.style.cssText = 'width:30px;height:30px'; return img; };
+
+if (page.startsWith('/blog/editor')) {
+  app.innerHTML = `<input id="blogPostTitle" maxlength="70"><div class="fr-element fr-view" contenteditable style="min-height:40px;border:1px solid"></div>
+    <input type="file" id="featuredImage" accept=".gif, .jpeg, .jpg, .png"><div id="cover"></div><a class="alt-text-button" hidden>Set alt text</a><input id="FeaturedImageAltText" maxlength="500" hidden>
+    <input id="tags"><div class="btn-group"><button id="t-submit-dropdown">v</button><div class="menu"><button type="submit" id="t-submit-publish">Publish now</button></div></div>`;
+  const body = $('.fr-element'); let model = '';
+  body.oninput = () => { body.innerHTML = '<p>typing mixes up the text</p>'; };
+  window.FroalaEditor = { INSTANCES: [{ html: { set: html => { body.innerHTML = html; } }, undo: { saveStep() {} }, events: { trigger: name => { if (name === 'contentChanged') model = body.innerHTML; } } }] };
+  $('#featuredImage').onchange = e => setTimeout(() => { const img = thumbnail(e.target.files[0]); img.id = 'featuredPreview'; cover.append(img); $('.alt-text-button').hidden = false; }, 300);
+  inert($('.alt-text-button'), () => { $('#FeaturedImageAltText').hidden = false; });
+  inert($('#t-submit-dropdown'), () => $('.btn-group').classList.add('open'));
+  $('#t-submit-publish').onclick = () => {
+    document.body.insertAdjacentHTML('beforeend', '<div class="swal2-container">Publish now? <button class="swal2-confirm">Publish it!</button><button>Cancel</button></div>');
+    $('.swal2-confirm').onclick = () => {
+      if (model.includes('curl')) return blocked();
+      sent({ kind: 'article', title: blogPostTitle.value, html: model, cover: $('#featuredPreview')?.title || '', alt: FeaturedImageAltText.value, tags: tags.value }).then(() => { location.href = '/Post/mein-titel-A1?new=1&text=' + encodeURIComponent(body.innerText); });
+    };
+  };
+} else if (!page.startsWith('/post/') && !member) {
+  app.innerHTML = '<h1>stranger</h1>';
+} else if (page === '/guest') {
+  app.innerHTML = '<a href="/Account/Login?ReturnUrl=%2Fguest">Log in</a><a href="/account/register">Sign up</a>';
+} else if (page.startsWith('/post/')) {
+  const text = document.createElement('p'); text.textContent = new URLSearchParams(location.search).get('text') + ' (1 min read)'; app.append(text);
+} else {
+  app.innerHTML = `<div class="dropdown"><button class="creator-menu-btn">Creator menu</button><button data-toggle="dropdown" id="create">Create</button>
+      <div class="menu dropdown-menu"><a id="pick">Image</a><a>Blog post</a></div></div>
+    <button class="quick-update-btn">Write a quick update…</button>
+    <section><img alt="avatar" style="width:20px;height:20px"><div id="composer" class="zero" hidden><textarea id="postUpdateTextBox" maxlength="800"></textarea><input type="file" accept=".jpeg,.jpg,.png,.gif" id="picture"><div id="thumbs"></div></div>
+      <button id="postUpdateButton" disabled>Post</button></section>
+    <div id="dialog" hidden><h2>Add image</h2><input id="postImageTitle" maxlength="50"><textarea id="postImageDescription" maxlength="700"></textarea>
+      <select id="audience"><option>Everyone (Public)</option><option>All supporters</option><option>Members only</option></select>
+      <label><input type="checkbox" id="later">Schedule for later</label><input type="submit" id="imageUploadSubmit" value="Post image" disabled></div>
+    <div id="feed"><p>Older post: getting a lot of traffic right now</p></div>`;
+  let file = null;
+  $('.quick-update-btn').onclick = () => { composer.hidden = false; composer.classList.remove('zero'); };
+  const text = postUpdateTextBox;
+  text.oninput = () => { postUpdateButton.disabled = !text.value.trim(); };
+  picture.onchange = e => { file = e.target.files[0]; postUpdateButton.disabled = true; setTimeout(() => { thumbs.append(thumbnail(file)); text.oninput(); }, 500); };
+  inert(postUpdateButton, () => {
+    if (text.value.includes('curl')) return blocked();
+    if (text.value.includes('SILENT')) return;
+    if (text.value.includes('VANISH')) { composer.remove(); return statistics(); }
+    const show = () => { const post = document.createElement('p'); post.textContent = text.value + ' (just now)'; feed.prepend(post); };
+    sent({ kind: 'update', text: text.value, file: file?.name || '' }).then(() => setTimeout(() => { show(); text.value = ''; thumbs.innerHTML = ''; }, 300));
+  });
+  audience.onchange = () => { if (postImageTitle.value === 'STUCK') audience.selectedIndex = 0; };
+  inert($('#create'), () => $('.dropdown').classList.add('open'));
+  $('#pick').onclick = () => {
+    const input = document.createElement('input'); input.type = 'file'; input.accept = '.jpeg,.jpg,.png,.gif';
+    input.onchange = () => { file = input.files[0]; dialog.hidden = false; setTimeout(() => { imageUploadSubmit.disabled = false; }, 500); };
+    input.click();
+  };
+  imageUploadSubmit.onclick = () => postImageTitle.value === 'VANISH' ? (dialog.remove(), statistics()) : fetch('/upload', { method: 'POST' }).then(() => sent({ kind: 'image', title: postImageTitle.value, text: postImageDescription.value, file: file.name, audience: audience.value, later: later.checked })).then(() => { dialog.hidden = true; });
+}
+</script>

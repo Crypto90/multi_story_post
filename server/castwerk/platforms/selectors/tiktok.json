@@ -1,0 +1,116 @@
+{
+  "signed_out_url": "tiktok\\.com/(login|signup)",
+  "tour": "#react-joyride-portal, .react-joyride__overlay, [id^=\"react-joyride-step-\"]",
+  "cookies": [
+    "tiktok-cookie-banner button:has-text(\"Decline optional cookies\")",
+    "tiktok-cookie-banner button:has-text(\"Optionale Cookies ablehnen\")"
+  ],
+  "got_it": [
+    "[data-floating-ui-portal] button:has-text(\"Got it\")",
+    "[data-floating-ui-portal] button:has-text(\"Verstanden\")",
+    "role=button[name=/^(got it|verstanden|alles klar)$/i]"
+  ],
+  "not_now": "role=button[name=/^(not now|nicht jetzt|jetzt nicht)$/i]",
+  "no_content_check": [
+    "div.common-modal-footer > button[data-type=\"neutral\"]:has-text(\"Cancel\")",
+    "div.common-modal-footer > button[data-type=\"neutral\"]:has-text(\"Abbrechen\")"
+  ],
+  "captcha": [
+    "#captcha-verify-image",
+    "[class*=\"captcha_verify\"]",
+    "[class*=\"captcha-verify-container\"]",
+    "[class*=\"secsdk_captcha\"]"
+  ],
+
+  "video_file": "input[type=\"file\"][accept*=\"video\"]",
+  "photo_file": "input[type=\"file\"][accept*=\"image\"]",
+  "any_file": "input[type=\"file\"]",
+  "photos_tab": "role=tab[name=/^(photos|fotos)$/i]",
+  "select_photos": "role=button[name=/^(select photos|fotos auswählen)/i]",
+  "upload_error": [
+    ":not([contenteditable], [contenteditable] *):text-matches(\"upload failed|couldn.t upload\", \"i\")",
+    ":not([contenteditable], [contenteditable] *):text-matches(\"hochladen fehlgeschlagen|konnten? nicht hochgeladen werden\", \"i\")"
+  ],
+
+  "caption": [
+    "[data-e2e=\"caption-editor\"] [contenteditable=\"true\"]",
+    "div.public-DraftEditor-content[contenteditable=\"true\"]",
+    "[contenteditable=\"true\"][role=\"combobox\"]"
+  ],
+  "any_editor": "[contenteditable=\"true\"]",
+  "title": [
+    "input[placeholder*=\"catchy title\" i]",
+    "textarea[placeholder*=\"catchy title\" i]",
+    "input[placeholder*=\"Titel\" i]"
+  ],
+  "suggestion": [
+    ".hashtag-suggestion-item:has(.hash-tag-topic:text-matches(\"^#{tag}$\", \"i\"))",
+    ".hash-tag-topic:text-matches(\"^#{tag}$\", \"i\")",
+    "[class*=\"mention-list-popover\"] :text-matches(\"^#{tag}$\", \"i\")"
+  ],
+  "suggestions": ".hashtag-suggestion-item, .hash-tag-topic, [class*=\"mention-list-popover\"]",
+
+  "audience": [
+    "[data-e2e=\"video_visibility_container\"] button[role=\"combobox\"]",
+    "[data-e2e*=\"visibility\"] [role=\"combobox\"]",
+    "button[role=\"combobox\"]:has-text(\"Everyone\")",
+    "button[role=\"combobox\"]:has-text(\"Only you\")",
+    "button[role=\"combobox\"]:has-text(\"Friends\")"
+  ],
+  "audience_choice": "[role=\"option\"]",
+  "audience_everyone": "everyone|public|jeder|alle|öffentlich",
+  "audience_friends": "friends|freunde",
+  "audience_private": "only (you|me)|nur (du|ich)|privat",
+  "show_more": [
+    "role=button[name=/^(show more|mehr anzeigen)$/i]",
+    ":not([contenteditable], [contenteditable] *):text-is(\"Show more\")",
+    ":not([contenteditable], [contenteditable] *):text-is(\"Mehr anzeigen\")"
+  ],
+  "comments_box": "xpath=//label[normalize-space(.)='Comment' or normalize-space(.)='Kommentar' or normalize-space(.)='Kommentare']/following-sibling::div//input",
+  "reuse_box": "xpath=//label[normalize-space(.)='Reuse of content' or normalize-space(.)='Wiederverwendung von Inhalten']/following-sibling::div//input",
+  "duet_box": "xpath=//label[normalize-space(.)='Duet' or normalize-space(.)='Duett']/following-sibling::div//input",
+  "stitch_box": "xpath=//label[normalize-space(.)='Stitch']/following-sibling::div//input",
+  "ai_switch": "[data-e2e=\"aigc_container\"] [class*=\"Switch__content\"], [data-e2e=\"aigc_container\"] [role=\"switch\"]",
+  "ai_confirm": "[role=\"dialog\"] >> role=button[name=/^(turn on|einschalten|aktivieren)$/i]",
+
+  "send": [
+    "button[data-e2e=\"post_video_button\"]",
+    "role=button[name=/^(post|posten|veröffentlichen)$/i]"
+  ],
+  "send_anyway": "role=button[name=/^(post now|jetzt posten|jetzt veröffentlichen)$/i]",
+  "sent": [
+    ":not([contenteditable], [contenteditable] *):text-matches(\"video published|your video has been uploaded|leaving the page does not interrupt\", \"i\")",
+    ":not([contenteditable], [contenteditable] *):text-matches(\"video veröffentlicht\", \"i\")"
+  ],
+  "send_error": [
+    ":not([contenteditable], [contenteditable] *):text-matches(\"something went wrong|couldn.t post|posting too (fast|often)|(reached|exceeded).{0,40}limit\", \"i\")",
+    ":not([contenteditable], [contenteditable] *):text-matches(\"schief(gelaufen|gegangen)|limit.{0,40}(erreicht|überschritten)\", \"i\")"
+  ],
+  "my_posts": "a[href*=\"/video/\"], a[href*=\"/photo/\"]",
+
+  "story_app": {
+    "package": "com.zhiliaoapp.musically",
+    "share": true,
+    "share_unattended": false,
+    "share_target": "share",
+    "start_seconds": 10,
+    "steps": [
+      {"name": "Profile", "find": ["text=Profile", "text=Profil", "desc=Profile", "desc=Profil"], "at": [0.903, 0.982], "wait": 6},
+      {"name": "Plus on the profile picture", "find": ["descmatch=(?i)(add|create).{0,12}story", "descmatch=(?i)story (hinzufügen|erstellen)"], "at": [0.551, 0.146], "wait": 5},
+      {"name": "Newest file in the gallery", "find": [], "at": [0.111, 0.312], "wait": 5},
+      {"name": "Automatic music", "only": "image", "find": [], "at": [0.972, 0.219], "wait": 4},
+      {"name": "Remove the music", "only": "image", "find": [], "at": [0.949, 0.961], "wait": 4},
+      {"name": "Close the music", "only": "image", "find": [], "at": [0.039, 0.037], "wait": 4},
+      {
+        "name": "Your Story", "at": [0.528, 0.978], "wait": 10, "commit": true,
+        "find": ["match=(?i)(post to )?your story", "match=(?i)(in )?deine story( posten)?", "match=(?i)post story", "match=(?i)story (posten|veröffentlichen)"]
+      }
+    ],
+    "shared_steps": [
+      {
+        "name": "Your Story", "seconds": 20, "wait": 10, "commit": true,
+        "find": ["match=(?i)(post to )?your story", "match=(?i)(in )?deine story( posten)?", "match=(?i)post story", "match=(?i)story (posten|veröffentlichen)"]
+      }
+    ]
+  }
+}

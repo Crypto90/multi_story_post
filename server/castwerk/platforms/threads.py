@@ -1,0 +1,148 @@
+"""Threads through the normal website."""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import quote
+
+from playwright.async_api import Error as PlaywrightError
+
+from ..media import MediaRule
+from ..web import Web, tab
+from ._meta import Answers, close_popups, confirmed, created_media, signed_in, typed
+from ._page import length
+from .base import Driver, DriverError, Job, Option, PageChanged, Platform, PostType, Rejected, Result, left_out
+from .x import split_thread
+
+HOME = "https://www.threads.com/"
+LIMIT = 500
+ATTACH_SECONDS = 90
+WAIT = 180  # seconds for the answer to a sent part, files get more
+
+
+def longest_part(text: str) -> int:
+    return max(length(part) for part in split_thread(text))
+
+
+def final_parts(text: str, link: str) -> list[str]:
+    """What is typed into the fields of the editor. The link goes to the end of the last part. Several empty lines become
+    one, because pressing Enter three times is said to start the next part."""
+    parts = [re.sub(r"\n\s*\n\s*\n", "\n\n", part) for part in split_thread(text.replace("\r\n", "\n"))]
+    return [*map(typed, parts[:-1]), typed(parts[-1], left_out(text, link))]
+
+
+def measure(_post_type: str, text: str, link: str, _options: dict) -> int:
+    return max(length(part) for part in final_parts(text, link))
+
+
+PLATFORM = Platform(
+    key="threads",
+    name="Threads",
+    color="#000000",
+    method="browser",
+    login_url="https://www.threads.com/login",
+    login_cookies=(("threads.com", "sessionid"), ("threads.net", "sessionid")),
+    risk="medium",
+    risk_note=(
+        "Meta's terms forbid automated access without permission. Many similar posts in a short time are known to lock new"
+        " accounts, so keep a distance between posts and vary the text."
+    ),
+    daily_limit=10,
+    min_gap_minutes=15,
+    text_length=longest_part,
+    measure=measure,
+    types=(
+        PostType(
+            key="post",
+            label="Post or thread",
+            rule=MediaRule(max_count=10, min_aspect=0.1, max_aspect=10, max_width=1440, video_mb=1000, max_seconds=300, image_format="keep"),
+            max_text=LIMIT,
+            alt_text="",
+            options=(Option("topic", "Topic", max_length=50, help="One topic, written exactly as Threads suggests it."),),
+            note="A line with only --- starts the next part of a thread. The media goes to the first part.",
+        ),
+    ),
+)
+
+
+async def publish(job: Job) -> Result:
+    parts = final_parts(job.text, job.link)
+    if measure(job.post_type, job.text, job.link, job.options) > LIMIT:
+        raise Rejected(f"a part of the text, with the link, is too long for Threads (limit {LIMIT})")
+    # The documented address needs a text. It damages emoji, so the text is typed again below. A link shows a preview with
+    # a picture, which looks like a file that arrived. So the files come first, and until then the text is only a dot.
+    start = "." if job.files else parts[0]
+    async with tab(job, f"{HOME}intent/post" + (f"?text={quote(start, safe='')}" if parts[0] else "")) as web:
+        await signed_in(web, "editor", "compose")
+        await close_popups(web)
+        if not await web.seen("text", 10, n="0"):
+            await web.click("compose")
+        if job.files:
+            await _attach(web, job)
+        await web.fill("text", parts[0], n="0")
+        warnings = []
+        if job.option("topic") and not await _topic(web, str(job.option("topic")).strip().lstrip("#")):
+            warnings.append("The topic could not be set.")
+        for number, part in enumerate(parts[1:], start=1):
+            await web.click("add_part")
+            await web.fill("text", part, n=str(number))
+        button = await web.enabled("send", job.patience, "upload_error" if job.files else "")
+        answers = await Answers(web, lambda request: "/api/v1/media/configure" in request.url).start()
+        job.commit(warnings)
+        await button.click()
+        video = any(file.kind == "video" for file in job.files)
+        first = await confirmed(web, answers, _judge, "Threads", max(WAIT, job.patience) if video else WAIT)
+        if first and len(parts) > 1:
+            warnings += await _rest(web, answers, len(parts))
+        if any(file.alt for file in job.files):
+            warnings.append("Image descriptions are not supported on Threads yet.")
+        return Result(_address(first), warnings)
+
+
+def _judge(status: int, body: dict) -> dict | None:
+    return created_media("Threads", status, body)
+
+
+async def _rest(web: Web, answers: Answers, total: int) -> list[str]:
+    """The parts of a thread are sent one after the other. Closing the page too early would cut it off."""
+    for number in range(1, total):
+        try:
+            if not await confirmed(web, answers, _judge, "Threads", WAIT, online=True):
+                break  # the page itself said that everything is posted
+        except (DriverError, RuntimeError) as error:
+            return [f"Only the first {number} of {total} parts are online for certain ({error})."]
+    return []
+
+
+def _address(media: dict) -> str:
+    code, user = media.get("code"), (media.get("user") or {}).get("username")
+    return f"{HOME}@{user}/post/{code}" if code and user else ""
+
+
+async def _attach(web: Web, job: Job) -> None:
+    pictures = web.locate("media")
+    before = await pictures.count()
+    await web.upload("file", [file.path for file in job.files])
+    for _ in range(ATTACH_SECONDS * 2):
+        if await web.seen("upload_error"):
+            raise Rejected(f"Threads refused the file: {(await web.locate('upload_error').first.inner_text()).strip()[:200]}")
+        if await pictures.count() >= before + len(job.files):
+            return
+        await web.page.wait_for_timeout(500)
+    raise PageChanged(f"only {await pictures.count() - before} of {len(job.files)} files appeared in the post")
+
+
+async def _topic(web: Web, topic: str) -> bool:
+    if not await web.click_if("topic", 5):
+        return False
+    try:
+        field = web.locate("topic_input").filter(visible=True).first
+        await field.fill(topic, timeout=5000)
+        await web.locate("topic_choice", topic=topic).filter(visible=True).first.click(timeout=8000)
+        return True
+    except PlaywrightError:
+        await web.click("text", n="0")  # closes the list of suggestions
+        return False
+
+
+DRIVER = Driver(PLATFORM, publish)

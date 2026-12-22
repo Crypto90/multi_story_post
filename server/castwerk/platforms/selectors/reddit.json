@@ -1,0 +1,21 @@
+{
+  "signed_out_url": "reddit\\.com/(account/)?(login|register)",
+  "cookies": ["button:text-is(\"Reject non-essential\")", "button:text-is(\"Nicht erforderliche ablehnen\")", "button:text-is(\"Accept all\")", "button:text-is(\"Alle akzeptieren\")"],
+  "tab_text": ["r-post-type-select [data-select-value=\"TEXT\"]", "button[role=tab]:text-is(\"Text\")"],
+  "tab_link": ["r-post-type-select [data-select-value=\"LINK\"]", "button[role=tab]:text-is(\"Link\")"],
+  "tab_media": ["r-post-type-select [data-select-value=\"IMAGE\"]", "button[role=tab]:has-text(\"Images\")", "button[role=tab]:has-text(\"Bilder\")"],
+  "title": ["textarea[name=\"title\"]", "input[name=\"title\"]", "faceplate-textarea-input[name=\"title\"] textarea", "textarea[placeholder*=\"Title\"]", "textarea[placeholder*=\"Titel\"]"],
+  "body": ["shreddit-composer [contenteditable=\"true\"]", "[contenteditable=\"true\"][role=\"textbox\"]", "textarea[name=\"body\"]"],
+  "link": ["faceplate-textarea-input[name=\"link\"] textarea", "textarea[name=\"link\"]", "input[name=\"url\"]", "textarea[placeholder*=\"Url\" i]"],
+  "file": ["r-post-media-input input[type=file]", "input[type=file][multiple]:not(shreddit-composer *)"],
+  "upload_error": ["r-post-media-input [role=alert]", "r-post-media-input [slot=error]"],
+  "tags_open": ["#reddit-post-flair-button", "button[aria-label*=\"flair\" i]", "button:has-text(\"Add flair\")", "button:has-text(\"Add tags\")", "button:has-text(\"Flair und Tags\")", "button:has-text(\"Tags hinzufügen\")"],
+  "flair_all": ["#view-all-flairs-button", "button:has-text(\"View all flair\")", "button:has-text(\"Alle Flairs\")"],
+  "flair_rows": ["r-post-flairs-modal faceplate-radio-input", "[role=dialog] [role=radio]", "[role=dialog] label:has(input[type=radio])"],
+  "nsfw": ["r-post-flairs-modal faceplate-switch-input[name*=\"nsfw\" i]", "[role=dialog] [role=switch][aria-label*=\"NSFW\" i]", "[role=dialog] [role=switch][aria-label*=\"Not Safe\" i]"],
+  "spoiler": ["r-post-flairs-modal faceplate-switch-input[name*=\"spoiler\" i]", "[role=dialog] [role=switch][aria-label*=\"spoiler\" i]"],
+  "tags_apply": ["#post-flair-modal-apply-button", "[role=dialog] button:text-is(\"Add\")", "[role=dialog] button:text-is(\"Apply\")", "[role=dialog] button:text-is(\"Hinzufügen\")", "[role=dialog] button:text-is(\"Anwenden\")"],
+  "send": ["#inner-post-submit-button", "r-post-form-submit-button button", "button[type=submit]:text-is(\"Post\")", "button[type=submit]:text-is(\"Posten\")"],
+  "problem": ["faceplate-toast", "[role=alert]", "[slot=error]", "[role=alertdialog]"],
+  "own_post": "shreddit-post[post-title=\"{title}\"]"
+}

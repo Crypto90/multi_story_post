@@ -1,0 +1,33 @@
+# Start:   docker compose up -d
+# Open:    http://localhost:8420
+# Update:  git pull && docker compose up -d --build
+
+name: castwerk
+
+services:
+  castwerk:
+    build: .
+    image: castwerk
+    container_name: castwerk
+    restart: unless-stopped
+    ports:
+      # Only this computer can open Castwerk. To reach it from your phone or another computer, read
+      # "Open it from other devices" in the README first, then set CASTWERK_BIND=0.0.0.0 in a file named .env
+      - "${CASTWERK_BIND:-127.0.0.1}:${CASTWERK_PORT:-8420}:8420"
+    volumes:
+      - castwerk-data:/data
+    environment:
+      CASTWERK_MAX_BROWSERS: ${CASTWERK_MAX_BROWSERS:-2}
+      CASTWERK_MAX_UPLOAD_MB: ${CASTWERK_MAX_UPLOAD_MB:-4096}
+      CASTWERK_HTTPS: ${CASTWERK_HTTPS:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # BlueStacks or an emulator on this computer
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/seccomp-chromium.json # lets Chromium use its own sandbox
+    stop_grace_period: 30s
+
+volumes:
+  castwerk-data:
+    name: castwerk-data

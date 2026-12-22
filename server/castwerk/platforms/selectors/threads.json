@@ -1,0 +1,24 @@
+{
+  "signed_out_url": "^[^?#]*/login",
+  "check_url": "^[^?#]*(/challenge|/accounts/(suspended|disabled)|/auth_platform)",
+  "login_form": ["input[autocomplete=username]", "input[type=password]", "a[href^=\"/login\"]"],
+  "question": "[role=dialog] >> role=button[name=/^(Not now|Jetzt nicht)$/i]",
+  "popup": "[role=dialog] >> role=button[name=/^(Not now|Jetzt nicht|Decline optional cookies|Optionale Cookies ablehnen)$/i]",
+  "compose": [
+    "[role=button]:has(svg[aria-label=\"Create\"])",
+    "[role=button]:has(svg[aria-label=\"Erstellen\"])",
+    "role=button[name=/^(Create|New thread|Erstellen|Neuer Thread)$/i]"
+  ],
+  "text": "[role=dialog] [contenteditable=true][role=textbox] >> nth={n}",
+  "file": "[role=dialog]:has([contenteditable=true]) input[type=file]",
+  "media": "[role=dialog]:has([contenteditable=true]) :is(img, video)",
+  "upload_error": ["[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"(could ?n.t|could not|can.t) be uploaded|not supported|nicht hochgeladen werden|nicht unterstützt\", \"i\")", ":is([role=alert], [role=status]) >> text=/(could ?n.t|could not|can.t) be uploaded|not supported|nicht hochgeladen werden|nicht unterstützt/i"],
+  "add_part": "[role=dialog] >> role=button[name=/^(Add to thread|Zum Thread hinzufügen)$/i]",
+  "topic": ["[role=dialog] [aria-label=\"Community or topic\"]", "[role=dialog] [aria-label*=\"Thema\"]"],
+  "topic_input": ["input[type=search][placeholder=\"Community or topic\"]", "input[type=search][placeholder*=\"Thema\"]"],
+  "topic_choice": ":is([role=option], [role=menuitem], [role=button], li):has(:text-is(\"{topic}\"))",
+  "send": "[role=dialog] >> role=button[name=/^(Post|Posten)$/i] >> nth=-1",
+  "editor": "[role=dialog]:has([contenteditable=true])",
+  "posted": ":not([contenteditable=true], [contenteditable=true] *, [data-pressable-container] *):text-matches(\"^(Posted|Gepostet)\\\\.?$\", \"i\")",
+  "post_failed": ":is([role=alert], [role=status]) >> text=/(could ?n.t|could not|failed to|can.t) (be )?(post|upload)|went wrong|nicht (gepostet|hochgeladen) werden|schiefgelaufen/i"
+}

@@ -1,0 +1,52 @@
+<!doctype html><title>Posts - YouTube</title>
+<style>#contenteditable-root { min-height: 40px; border: 1px solid; white-space: pre-wrap } tp-yt-paper-toast { display: block }</style>
+<input type="file" accept="image/jpeg" id="decoy" style="display:none">
+<div id="composer"><button id="start">Share a sneak peek of your next video</button></div>
+<div id="toast"></div>
+<div id="posts"></div>
+<script>
+const $ = s => document.querySelector(s), state = { files: [], panel: false };
+const LIMIT = location.pathname.includes('UConeimage0') ? '' : 'multiple';
+// A list of suggestions stays open over the buttons as long as the cursor is behind a #word or @name.
+document.addEventListener('input', () => setTimeout(() => {
+  document.querySelector('#hints')?.remove();
+  const s = getSelection(), box = s.focusNode?.parentElement?.closest('[contenteditable]');
+  if (!box || !/(^|\s)[#@][\p{L}\p{M}\p{N}_.]+$/u.test((s.focusNode.textContent || '').slice(0, s.focusOffset))) return;
+  box.insertAdjacentHTML('afterend', '<div role="listbox" id="hints" style="position:absolute;width:600px;height:320px;background:#fff;z-index:3">suggestions</div>');
+}, 150));
+const old = () => posts.insertAdjacentHTML('beforeend', '<a href="/post/UgkxOLDER">2 days ago</a>');
+if (!location.pathname.includes('UCslowlist')) old();
+start.onclick = () => {
+  composer.innerHTML = `<yt-formatted-string id="contenteditable-textarea"><div id="contenteditable-root" contenteditable="true"></div></yt-formatted-string>
+    <p>To make external links clickable, complete a one-time verification <button>Verify</button></p>
+    <button aria-label="Add an image" id="image">Image</button><button aria-label="Add an image poll">Image poll</button><div id="panel"></div>
+    <button id="cancel">Cancel</button><button id="submit" disabled>Post</button>`;
+  const text = () => $('#contenteditable-root').innerText.trim();
+  const refresh = () => { submit.disabled = state.panel && !state.files.length || !text() && !state.files.length; };
+  $('#contenteditable-root').oninput = refresh;
+  image.onclick = () => {
+    state.panel = true;
+    panel.innerHTML = '<p>Drag up to 10 images or <a role="button" tabindex="0">select from your computer</a></p><button aria-label="Cancel image post">x</button>';
+    panel.querySelector('a').onclick = () => {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = LIMIT === 'multiple';
+      i.onchange = () => setTimeout(() => {
+        state.files = [...i.files].map(f => f.name);
+        panel.innerHTML = state.files.map(() => '<img width="40" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">').join(''); refresh();
+      }, 400);
+      i.click();
+    };
+    refresh();
+  };
+  submit.onclick = async () => {
+    fetch('https://www.youtube.com/pressed');
+    const say = words => { toast.innerHTML = `<tp-yt-paper-toast>${words}</tp-yt-paper-toast>`; };
+    if (text().includes('REFUSE')) { say('Something went wrong. Try again later.'); return; }
+    if (text().includes('LIMIT')) { say("You've reached your daily limit for posts"); return; }
+    if (location.pathname.includes('UCslowlist')) old();
+    await fetch('/youtubei/v1/backstage/create_post?prettyPrint=false', { method: 'POST', body: JSON.stringify({ text: text(), files: state.files.length }) });
+    const quiet = text().includes('NOLINK');
+    composer.innerHTML = '';
+    if (!quiet) setTimeout(() => posts.insertAdjacentHTML('afterbegin', '<a href="/post/UgkxNEW_1-a">just now</a><br>'), 800);
+  };
+};
+</script>

@@ -1,0 +1,25 @@
+# Podman as a system service of your user (Quadlet).
+#   podman build -t castwerk .
+#   mkdir -p ~/.config/containers/systemd && cp deploy/castwerk.container ~/.config/containers/systemd/
+#   systemctl --user daemon-reload && systemctl --user start castwerk
+#   loginctl enable-linger   # keep it running when you are signed out
+[Unit]
+Description=Castwerk
+
+[Container]
+Image=localhost/castwerk:latest
+ContainerName=castwerk
+PublishPort=127.0.0.1:8420:8420
+Volume=castwerk-data:/data
+DropCapability=all
+# Castwerk runs as a normal user and never holds this right. Naming it only opens the system call that Chromium's sandbox needs.
+AddCapability=SYS_CHROOT
+NoNewPrivileges=true
+PodmanArgs=--add-host=host.docker.internal:host-gateway --stop-timeout=30
+
+[Service]
+Restart=always
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

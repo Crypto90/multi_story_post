@@ -1,0 +1,73 @@
+<!doctype html><title>Facebook</title>
+<style>body{margin:0} [role=dialog]{position:fixed;inset:60px 200px;background:#eee;overflow:auto} [role=button]{display:inline-block;padding:4px} [contenteditable]{min-height:30px;border:1px solid;white-space:pre-wrap} .empty{inset:0 0 auto auto;width:0;height:0}</style>
+<div role="main" id="main">
+  <div role="button" id="note">Share a thought…</div>
+  <div role="button" id="open"><span>What's on your mind, Max?</span></div>
+  <article>We can't post this. <div contenteditable="true" role="textbox" aria-label="Write a comment"></div><div role="button" aria-label="Post">Post</div></article>
+</div>
+<div role="dialog" aria-label="Notifications" class="empty"></div>
+<div id="layer"></div>
+<script>
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '', $ = s => document.querySelector(s);
+const onPage = location.pathname.length > 1, acting = document.cookie.includes('i_user=');
+let uploading = false, attached = 0, sent = 0;
+fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_api_req_friendly_name: 'CometNotificationsQuery' }) });
+
+if (scene === 'signed-out') $('#main').innerHTML = '<form><input name="email"><input name="pass" type="password"></form>';
+if (onPage && !acting) {
+  $('#main').innerHTML = '<p>Switch into your Page to start managing it.</p><div role="button" id="switch">Switch now</div>';
+  $('#switch').onclick = () => {
+    if (scene === 'not-mine') return;
+    $('#main').innerHTML = '<div role="dialog"><p>Switch profiles?</p><div role="button" id="sure">Switch</div></div>';
+    $('#sure').onclick = () => { document.cookie = 'i_user=99; domain=.facebook.com; path=/'; location.href = 'https://www.facebook.com/'; };
+  };
+}
+$('#open') && ($('#open').onclick = () => {
+  // An empty shell carries the label, the real editor does not.
+  $('#layer').innerHTML = `<div role="dialog" aria-label="Create post" class="empty">Create post</div>
+    <div role="dialog" aria-modal="true" aria-labelledby="t" id="editor"><h2 id="t">Create post</h2><form onsubmit="return false">
+    <div contenteditable="true" role="textbox" id="text"></div><input type="file" multiple style="display:none" accept="image/*,video/*"><div role="alert" id="alert"></div>
+    <div id="media"></div><div role="button" aria-label="Photo/video">+</div><div role="button" aria-label="${onPage ? 'Next' : 'Post'}" aria-disabled="true" id="go"><span>${onPage ? 'Next' : 'Post'}</span></div></form></div>`;
+  $('#text').oninput = refresh;
+  $('input[type=file]').onchange = upload;
+  $('#go').onclick = () => $('#go').getAttribute('aria-disabled') || (onPage ? settings() : send());
+});
+function refresh() { if (!uploading && (attached || $('#text').innerText.trim())) $('#go').removeAttribute('aria-disabled'); else $('#go').setAttribute('aria-disabled', 'true'); }
+function upload(e) {
+  if (scene === 'bad-file') { $('#alert').textContent = 'This format is not possible.'; return; }
+  uploading = true; attached += e.target.files.length; refresh();
+  for (const f of e.target.files) { const m = document.createElement(f.type.startsWith('video') ? 'video' : 'img'); m.src = URL.createObjectURL(f); m.style.cssText = 'width:40px;height:40px'; $('#media').append(m); }
+  $('#media').insertAdjacentHTML('beforeend', '<div role="progressbar" style="width:9px;height:9px">.</div>');
+  const names = [...e.target.files].map(f => f.name), bad = names.length > 1 ? 1 : 0;
+  setTimeout(() => {
+    $('[role=progressbar]').remove(); uploading = false;
+    if (scene === 'loses-one') { attached--; $('#media').children[bad].remove(); $('#alert').textContent = `${names[bad]} couldn't be uploaded. Try again.`; }
+    if (scene === 'talks') $('#alert').textContent = 'Your photos are ready. Do not forget to describe them.';
+    refresh();
+  }, 900);
+}
+let words = '';
+function settings() {
+  words = $('#text').innerText;
+  // The old button stays for a while and must not be pressed twice.
+  $('#go').onclick = () => { throw Error('pressed twice'); };
+  setTimeout(() => {
+    $('#editor').innerHTML = `<h2>Post settings</h2><div role="switch" aria-label="Boost post" aria-checked="true" id="boost">o</div><div role="button" aria-label="Post" id="go"><span>Post</span></div>`;
+    $('#boost').onclick = () => scene === 'greedy' || $('#boost').setAttribute('aria-checked', 'false');
+    $('#go').onclick = scene === 'asks' ? ask : send;
+  }, 1500);
+}
+function ask() {  // some Pages are asked for a button before the post is sent
+  document.body.insertAdjacentHTML('beforeend', '<div role="dialog" id="ask"><h2>Let people message you</h2><div role="button" id="no">Not now</div><div role="button">Add button</div></div>');
+  $('#no').onclick = () => { $('#ask').remove(); send(); };
+}
+async function send() {
+  const variables = JSON.stringify({ text: words || $('#text').innerText, media: attached, clicks: ++sent, page: onPage, boosted: $('#boost') ? $('#boost').getAttribute('aria-checked') : 'no' });
+  if (scene === 'advice') $('#layer').insertAdjacentHTML('beforeend', '<div role="dialog"><p>Your post can reach more people.</p></div>');
+  const reply = await fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_api_req_friendly_name: 'ComposerStoryCreateMutation', variables }) });
+  await reply.text();
+  if (scene === 'stale') return;
+  $('#layer').innerHTML = '';
+  if (scene === 'toast') $('#layer').innerHTML = '<div>Your post has been published.</div>';
+}
+</script>

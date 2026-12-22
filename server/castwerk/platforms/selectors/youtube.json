@@ -1,0 +1,111 @@
+{
+  "signed_out_url": "accounts\\.google\\.com|youtube\\.com/signin",
+  "consent": "role=button[name=/^(reject all|alle ablehnen)$/i]",
+  "skip_to_studio": [
+    ":text-matches(\"skip to youtube studio\", \"i\")",
+    ":text-matches(\"weiter zu youtube studio\", \"i\")"
+  ],
+  "popup": [
+    "ytcp-feature-discovery-dialog button",
+    "ytcp-confirmation-dialog button:has-text(\"Got it\")",
+    "ytcp-confirmation-dialog ytcp-button:has-text(\"Got it\")",
+    "ytcp-confirmation-dialog ytcp-button:has-text(\"Verstanden\")",
+    "ytcp-video-pick-dialog #close-button",
+    "ytcp-video-pick-dialog button[aria-label=\"Close\" i]",
+    "ytcp-captions-editor #close-button",
+    "ytcp-captions-upload-dialog #close-button",
+    "ytve-captions-editor-modal #close-button"
+  ],
+  "autocomplete": "tp-yt-iron-dropdown",
+  "older_videos": "ytcp-video-row",
+
+  "file": "input[type=\"file\"]",
+  "create": [
+    "#create-icon",
+    "ytcp-button[aria-label=\"Create\" i]",
+    "role=button[name=/^(create|erstellen)$/i]"
+  ],
+  "create_upload": [
+    "tp-yt-paper-item:has-text(\"Upload videos\")",
+    "tp-yt-paper-item:has-text(\"Videos hochladen\")"
+  ],
+  "title": [
+    "#title-textarea #textbox",
+    "ytcp-uploads-dialog ytcp-video-title #textbox"
+  ],
+  "description": "#description-textarea #textbox",
+  "kids_yes": "tp-yt-paper-radio-button[name=\"VIDEO_MADE_FOR_KIDS_MFK\"]",
+  "kids_no": "tp-yt-paper-radio-button[name=\"VIDEO_MADE_FOR_KIDS_NOT_MFK\"]",
+  "playlists": [
+    "ytcp-video-metadata-playlists ytcp-text-dropdown-trigger",
+    "ytcp-video-metadata-playlists ytcp-dropdown-trigger"
+  ],
+  "playlist": [
+    "ytcp-playlist-dialog tp-yt-paper-checkbox:has(:text-is(\"{title}\"))",
+    "ytcp-playlist-dialog label:has(:text-is(\"{title}\"))",
+    "ytcp-playlist-dialog li:has(:text-is(\"{title}\"))"
+  ],
+  "playlist_done": [
+    "ytcp-playlist-dialog #save-button",
+    "ytcp-playlist-dialog ytcp-button:has-text(\"Done\")",
+    "ytcp-playlist-dialog ytcp-button:has-text(\"Fertig\")"
+  ],
+  "show_more": [
+    "#toggle-button",
+    "role=button[name=/^(show more|mehr anzeigen)$/i]"
+  ],
+  "ai_yes": [
+    "tp-yt-paper-radio-button[name=\"VIDEO_HAS_ALTERED_CONTENT_YES\"]",
+    "tp-yt-paper-radio-button[name=\"HAS_ALTERED_CONTENT_YES\"]"
+  ],
+  "tags": [
+    "#tags-container input#text-input",
+    "ytcp-form-input-container#tags-container input",
+    "input[aria-label=\"Tags\"]"
+  ],
+  "next": "#next-button",
+  "save_or_publish": "#save-or-publish-radio-button",
+  "public": "tp-yt-paper-radio-button[name=\"PUBLIC\"]",
+  "unlisted": "tp-yt-paper-radio-button[name=\"UNLISTED\"]",
+  "private": "tp-yt-paper-radio-button[name=\"PRIVATE\"]",
+  "progress": [
+    "ytcp-video-upload-progress .progress-label",
+    ".progress-label",
+    "ytcp-video-upload-progress"
+  ],
+  "publish": "#done-button",
+  "publish_anyway": "role=button[name=/^((publish|save) anyway|trotzdem (veröffentlichen|speichern))$/i]",
+  "published": [
+    "ytcp-video-share-dialog",
+    "ytcp-uploads-still-processing-dialog"
+  ],
+  "video_link": [
+    "ytcp-video-share-dialog a[href*=\"youtu.be/\"]",
+    "ytcp-video-share-dialog a[href*=\"youtube.com/\"]",
+    "ytcp-uploads-dialog a[href*=\"youtu.be/\"]",
+    "ytcp-uploads-dialog a[href*=\"youtube.com/shorts/\"]",
+    "ytcp-uploads-dialog a[href*=\"youtube.com/watch\"]"
+  ],
+
+  "open_editor": [
+    "role=button[name=/sneak peek|what.s on your mind|vorgeschmack|was denkst du/i]",
+    "#placeholder-area"
+  ],
+  "editor": [
+    "#contenteditable-textarea [contenteditable=\"true\"]",
+    "#contenteditable-textarea[contenteditable=\"true\"]"
+  ],
+  "add_image": "role=button[name=/^(add an image|image|bild|bild hinzufügen)$/i]",
+  "choose_image": [
+    ":not([contenteditable], [contenteditable] *):text-matches(\"select from your computer\", \"i\")",
+    ":not([contenteditable], [contenteditable] *):text-matches(\"von (deinem )?computer auswählen\", \"i\")"
+  ],
+  "attached_image": "img[src^=\"data:\"], img[src^=\"blob:\"]",
+  "links_need_check": [
+    ":not([contenteditable], [contenteditable] *):text-matches(\"to make external links clickable\", \"i\")",
+    ":not([contenteditable], [contenteditable] *):text-matches(\"externe links anklickbar\", \"i\")"
+  ],
+  "post": "role=button[name=/^(post|posten)$/i]",
+  "post_error": "tp-yt-paper-toast",
+  "post_link": "a[href*=\"/post/\"]"
+}

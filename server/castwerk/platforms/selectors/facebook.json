@@ -1,0 +1,22 @@
+{
+  "signed_out_url": "facebook\\.com/(login|two_step_verification|recover)(\\.php|/|\\?|$)|/authentication/",
+  "check_url": "^https?://[^/]*facebook\\.com/checkpoint(/|\\?|$)",
+  "login_form": ["input[name=email]", "input[name=pass]"],
+  "question": "[role=dialog] >> role=button[name=/^(Not now|Jetzt nicht)$/i]",
+  "popup": "[role=dialog] >> role=button[name=/^(Decline optional cookies|Optionale Cookies ablehnen|Not now|Jetzt nicht)$/i]",
+  "switch": "role=button[name=/^(Switch|Switch now|Wechseln|Jetzt wechseln)$/i]",
+  "composer": "role=button[name=/^(What.s on your mind|Was machst du gerade)/i]",
+  "text": [
+    "[role=dialog] form [contenteditable=true][role=textbox]",
+    "[role=dialog][aria-modal=true] [contenteditable=true][role=textbox]"
+  ],
+  "file": "[role=dialog]:has([contenteditable=true][role=textbox]) input[type=file]",
+  "media": "[role=dialog]:has([contenteditable=true][role=textbox]) :is(img[src^=\"blob:\"], video, [aria-label=\"Remove media\"], [aria-label=\"Remove post attachment\"], [aria-label=\"Edit media\"], [aria-label=\"Edit media preview\"])",
+  "upload_error": "[role=dialog] [role=alert] >> text=/\\w/",
+  "uploading": "[role=dialog] form [role=progressbar]",
+  "next": "[role=dialog] >> role=button[name=/^(Next|Weiter)$/i]",
+  "paid_switch": "[role=dialog] >> role=switch[checked][name=/boost|promote|bewerben/i]",
+  "send": "[role=dialog] >> role=button[name=/^(Post|Posten|Publish|Veröffentlichen|Share now|Jetzt teilen)$/i]",
+  "posted": ":not([contenteditable=true], [contenteditable=true] *, [role=article] *):text-matches(\"^(Your (post|reel) (has been|is now|was) (published|shared|posted)|Dein (Beitrag|Reel) wurde (veröffentlicht|geteilt|gepostet))\", \"i\")",
+  "post_failed": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"^(your (post|reel|video) (could ?n.t|could not|can.t|cannot)|we (could ?n.t|could not|can.t|cannot) (post|publish|share)|you.re temporarily|we limit how often|dein (beitrag|reel) konnte nicht|du bist vorübergehend)\", \"i\")"
+}

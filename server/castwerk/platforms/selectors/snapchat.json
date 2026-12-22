@@ -1,0 +1,39 @@
+{
+  "signed_out_url": "accounts\\.snapchat\\.com|snapchat\\.com/.*(login|signin)",
+  "cookies": "role=button[name=/^(accept all|essential only|alle akzeptieren|nur erforderliche.*)$/i]",
+  "file": "input[type=\"file\"]",
+  "preview": [
+    "video",
+    "role=button[name=/^(post to snapchat|auf snapchat posten)$/i]"
+  ],
+  "upload_error": [
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"upload failed|couldn.t upload|unsupported (file|format)\", \"i\")",
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"hochladen fehlgeschlagen|wird nicht unterstützt\", \"i\")"
+  ],
+  "description": [
+    "textarea[placeholder*=\"description\" i]",
+    "input[placeholder*=\"description\" i]",
+    "textarea[placeholder*=\"beschreibung\" i]",
+    "input[placeholder*=\"beschreibung\" i]",
+    "role=textbox[name=/description|beschreibung/i]"
+  ],
+  "story": [
+    "role=checkbox[name=/my story|meine story/i]",
+    "role=radio[name=/my story|meine story/i]"
+  ],
+  "spotlight": [
+    "role=checkbox[name=/spotlight/i]",
+    "role=radio[name=/spotlight/i]"
+  ],
+  "terms": "role=checkbox[name=/terms|bedingungen/i]",
+  "send": "role=button[name=/^(post to snapchat|auf snapchat posten)$/i]",
+  "sent": [
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"your (snap|spotlight|story|video) (is|was|has been) (live|posted|submitted|published)\", \"i\")",
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"successfully (posted|submitted|published)\", \"i\")",
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"(dein snap|dein video|deine story) wurde (gepostet|gesendet|eingereicht|veröffentlicht)\", \"i\")"
+  ],
+  "send_error": [
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"something went wrong|couldn.t post|failed to post|(reached|exceeded).{0,40}limit|not allowed\", \"i\")",
+    ":not(textarea, [contenteditable], [contenteditable] *):text-matches(\"schief(gelaufen|gegangen)|limit.{0,40}(erreicht|überschritten)|nicht erlaubt\", \"i\")"
+  ]
+}

@@ -1,0 +1,31 @@
+<!doctype html><title>Upload | Snapchat</title>
+<div id="banner"><p>We use cookies</p><button>Accept All</button><button>Essential Only</button></div>
+<div id="root"><h1>Post to Snapchat from the web</h1><p>Drag and drop a video or</p><button>Choose video</button><input type="file" accept="video/mp4" id="file" style="display:none"></div>
+<script>
+const $ = s => document.querySelector(s);
+for (const b of banner.querySelectorAll('button')) b.onclick = () => banner.remove();
+const state = { uploaded: false };
+file.onchange = () => {
+  const name = file.files[0].name;
+  if (name.includes('broken')) { root.innerHTML = '<p>Upload failed</p>'; return; }
+  root.innerHTML = `<video width="90" height="160"></video><textarea placeholder="Add a description" maxlength="160"></textarea><p id="preview"></p>
+    <h2>Send to</h2><label><input type="checkbox" id="mystory"> My Story</label><label><input type="checkbox" id="spot"> Spotlight Snaps</label>
+    <label><input type="checkbox" id="legal" ${name.includes('newuser') ? '' : 'checked'}> I accept the Snapchat Creator Terms</label>
+    <button id="submit" disabled>Post to Snapchat</button><p id="answer"></p>`;
+  const refresh = () => { submit.disabled = !(state.uploaded && legal.checked && (mystory.checked !== spot.checked)); };
+  root.oninput = () => { const field = $('textarea'); field.defaultValue = field.value; preview.textContent = field.value; refresh(); };  // React keeps the text in the page too
+  setTimeout(() => {
+    if (name.includes('late')) { answer.textContent = 'Upload failed'; setTimeout(() => { answer.textContent = ''; }, 3000); return; }
+    state.uploaded = true; refresh();
+  }, name.includes('late') ? 3000 : 1200);
+  submit.onclick = async () => {
+    fetch('https://profile.snapchat.com/pressed');
+    const text = $('textarea').value;
+    if (text.includes('REFUSE')) { answer.textContent = 'Something went wrong'; return; }
+    if (text.includes('LIMIT')) { answer.textContent = "Couldn't post: you have reached the limit for today"; return; }
+    if (text.includes('DEAD')) return;
+    await fetch('https://profile.snapchat.com/sent?' + new URLSearchParams({ body: JSON.stringify({ text, story: mystory.checked, spotlight: spot.checked }) }));
+    root.innerHTML = text.includes('QUIET') ? '<p>Home</p>' : '<p>Your Snap has been submitted!</p>';
+  };
+};
+</script>
