@@ -1,3 +1,4 @@
+import asyncio
 import json
 from urllib.parse import parse_qs, quote, urlsplit
 
@@ -41,6 +42,11 @@ def post(make_job):
 def pdf(tmp_path):
     (tmp_path / "slides.pdf").write_bytes(PLAIN)  # two pages
     return File(tmp_path / "slides.pdf", "document")
+
+
+@pytest.fixture(autouse=True)
+def no_hold(monkeypatch):
+    monkeypatch.setattr(linkedin, "HOLD", 0)
 
 
 @pytest.fixture
@@ -128,8 +134,9 @@ async def test_refusals(post, samples):
     with pytest.raises(Rejected, match="duplicate"):
         await post("DUPLICATE")
     assert post.job.state["committed"] == 1
-    with pytest.raises(Rejected, match="refused the file"):
+    with pytest.raises(DriverError, match="did not take a file: Upload failed") as failed:
         await post("Bild", [samples / "square.png"])
+    assert failed.value.retry
     with pytest.raises(Rejected, match="one video"):
         await post("Zwei", [samples / "wide.mp4", samples / "wide.jpg"])
     with pytest.raises(Rejected, match="too long"):
@@ -212,7 +219,7 @@ async def test_new_layout_takes_pictures(post, samples):
 async def test_new_layout_video_and_company_page(post, samples):
     result, body = await post("Clip", [samples / "wide.mp4"], pages=NEW, company="my-firm")
     assert body["files"] == ["wide.mp4"] and body["company"] == "my-firm" and result.url
-    with pytest.raises(Rejected, match="refused the file.*not supported"):
+    with pytest.raises(Rejected, match="did not take a file.*not supported"):
         await post("Bild", [samples / "square.png"], pages=NEW)
     assert not sent(post.browsers) and not post.job.state["committed"]
 
@@ -231,6 +238,30 @@ async def test_new_layout_refuses_or_says_nothing(post, quick):
         with pytest.raises(RuntimeError, match=message):
             await post(text, pages=NEW)
         assert post.job.state["committed"] == 1
+
+
+async def test_a_message_about_another_post_proves_nothing(post, quick):
+    for text in ("OTHERS", "PROCESSING"):
+        with pytest.raises(RuntimeError, match="did not confirm"):
+            await post(text, pages=NEW)
+    assert (await post("SHORT", pages=NEW))[0].url.endswith("activity:78/")
+    result, _ = await post("NOISE", pages=NEW, cookies="toast=0")  # the window says that the post is online, whatever else fails
+    assert result.url.endswith("share:77/")
+
+
+async def test_other_fields_on_the_page(post, pdf, quick):
+    """A comment in the feed and the search for messages look like the fields of the composer."""
+    _, body = await post("Hallo", pages=NEW, cookies="busyfeed=1")
+    assert body["body"] == ["Hallo"]
+    _, body = await post("Hallo", [pdf], pages=NEW, cookies="busyfeed=1", kind="document", title="Folien")
+    assert body["body"] == ["Hallo"] and body["slides"]["title"] == "Folien"
+    _, body = await post("Hallo", pages=NEW, cookies="busyfeed=1", kind="poll", question="Tee?", answers=["Ja", "Nein"])
+    assert body["body"] == ["Hallo"] and body["poll"]["question"] == "Tee?" and body["poll"]["answers"] == ["Ja", "Nein"]
+
+
+async def test_the_log_names_the_author_of_a_company_post(post):
+    await post("Hallo", company="my-firm")
+    assert any("LinkedIn posts this as “Me”" in line for line in post.job.lines)
 
 
 async def test_says_who_will_not_see_the_post(post):
@@ -273,12 +304,47 @@ async def test_document_through_the_field(post, pdf, quick, cookies):
 
 @pytest.mark.parametrize(("cookies", "message"), [
     ("pages=1", "shows 1 pages, but the document has 2"), ("pages=none", "how many pages"), ("cardpages=0", "shows 0 pages"), ("deaf=99", "does not close"),
-    ("stuck=1", "stayed disabled"), ("lost=1", "document title"), ("nothing=1", "no button for documents"), ("link=wins", "whole document"),
+    ("stuck=1", "stayed disabled"), ("lost=1", "title of the document"), ("nothing=1", "no button for documents"), ("cut=3", "did not take the title"),
+    ("link=wins", "whole document"), ("link=wins name=Folien%20%7C%20Mein%20Blog", "whole document"), ("drops=1", "whole document"),
+    ("cardpages=none link=wins name=Folien%20%7C%20Mein%20Blog", "whole document"),
 ])
 async def test_never_a_document_that_is_not_complete(post, pdf, quick, cookies, message):
     with pytest.raises(PageChanged, match=message) as error:
         await post("Neue Folien\n2 Seiten", [pdf], pages=NEW, cookies=cookies, kind="document", title="Folien", link=LINK)
     assert error.value.shot and not sent(post.browsers) and not post.job.state["committed"]
+
+
+@pytest.mark.parametrize("cookies", ["link=wins", "drops=1"])
+async def test_a_title_like_a_button_is_no_document(post, pdf, quick, cookies):
+    """The word “Post” is always there."""
+    with pytest.raises(PageChanged, match="whole document"):
+        await post("Neue Folien", [pdf], pages=NEW, cookies=cookies, kind="document", title="Post", link=LINK)
+
+
+async def test_a_card_without_the_number_of_pages(post, pdf, quick):
+    _, body = await post("Neue Folien", [pdf], pages=NEW, cookies="cardpages=none", kind="document", title="Post", link=LINK)
+    assert body["slides"]["pages"] == 2
+
+
+@pytest.mark.parametrize(("name", "kind"), [("slides.pdf", "document"), ("wide.mp4", "post")])
+async def test_the_page_stays_open_for_the_rest_of_a_file(post, pdf, samples, monkeypatch, name, kind):
+    monkeypatch.setattr(linkedin, "HOLD", 3)
+    started, waited = asyncio.get_running_loop().time, []
+    real = linkedin._posted
+
+    async def posted(*args):
+        url = await real(*args)
+        waited.append(started())
+        return url
+
+    monkeypatch.setattr(linkedin, "_posted", posted)
+    await post("Hallo", [pdf if kind == "document" else samples / name], pages=NEW, kind=kind, title="Folien")
+    assert started() - waited[0] >= 3
+
+
+def test_large_files_get_more_time(make_job, tmp_path):
+    (tmp_path / "large.pdf").write_bytes(b"x" * 2_500_000)
+    assert linkedin._transfer(make_job("linkedin", "document", files=[File(tmp_path / "large.pdf", "document")])) == 20
 
 
 async def test_document_that_linkedin_refuses(post, pdf, quick, monkeypatch):
@@ -289,10 +355,25 @@ async def test_document_that_linkedin_refuses(post, pdf, quick, monkeypatch):
     with pytest.raises(Rejected, match="this PDF is"):
         await post("", [pdf], kind="document", title="Folien")
     monkeypatch.setattr(linkedin, "probe", probe)
-    for pages, message in ((NEW, "not supported"), (PAGES, "Upload failed")):
-        with pytest.raises(Rejected, match=message):
+    for pages, message, retry in ((NEW, "not supported", False), (PAGES, "Upload failed", True)):
+        with pytest.raises(DriverError, match=message) as failed:
             await post("Hallo", [pdf], pages=pages, kind="document", title="Folien")
-        assert not sent(post.browsers) and not post.job.state["committed"]
+        assert failed.value.retry is retry and not sent(post.browsers) and not post.job.state["committed"]
+
+
+@pytest.mark.parametrize(("said", "error"), [
+    ("Your document could not be uploaded. Please try again.", DriverError), ("Something went wrong", DriverError), ("The file is too large", Rejected),
+])
+async def test_document_that_fails_on_the_way(post, pdf, quick, said, error):
+    with pytest.raises(DriverError, match=said) as failed:
+        await post("Hallo", [pdf], pages=NEW, kind="document", title="Folien", cookies=f"alert={quote(said)}")
+    assert type(failed.value) is error and not post.job.state["committed"]
+
+
+async def test_a_word_about_the_upload_is_no_refusal(post, pdf, monkeypatch):
+    monkeypatch.setattr(linkedin, "HOLD", 0)
+    _, body = await post("Hallo", [pdf], pages=NEW, kind="document", title="Folien", cookies=f"goeson=1 alert={quote('Uploading slides.pdf')}")
+    assert body["slides"]["pages"] == 2
 
 
 async def test_document_needs_one_file_and_a_title(post, pdf, samples):

@@ -3,6 +3,7 @@
      words in an inner element. The cookie bare=1 stands for the accounts without any data-view-name. -->
 <style>dialog{border:1px solid;padding:9px;top:9px} .editor{min-height:60px;border:1px solid} .editor p{margin:0;min-height:1em} svg{width:20px;height:20px;background:#ccc} a{cursor:pointer}</style>
 <main><p>Someone else's document • 9 pages <button aria-label="Next">&gt;</button></p><a href="/feed/update/urn:li:activity:500/">View post</a></main>
+<div id="chat"></div>
 <div role="dialog" style="display:none"><button>Done</button><button>Next</button><button>Post</button></div>
 <div id="app"></div><div id="toasts"></div>
 <script>
@@ -13,6 +14,10 @@ const t = name => scene.lang ? 'x'.repeat(name.length) : name, view = name => sc
 const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
 const later = (act, ms = 300) => setTimeout(act, ms);
 document.execCommand('defaultParagraphSeparator', false, 'p');
+if (scene.busyfeed) {  // a comment that somebody began to write, and the window for private messages
+  $('main').insertAdjacentHTML('beforeend', '<div class="tiptap ProseMirror" role="textbox" contenteditable="true"></div>');
+  $('#chat').innerHTML = '<div role="dialog"><h2>Messaging</h2><input type="text" placeholder="Search messages"></div>';
+}
 let files = [], alt = '', poll = null, slides = null, deaf = +(scene.deaf || 0);
 
 function composer() {
@@ -27,7 +32,7 @@ function composer() {
     <button ${view('share-post')} id="send" disabled><span>${t('Post')}</span></button></dialog>`;
   const editor = $('.editor'), attached = () => files.length || poll || slides;
   const refresh = () => {
-    if (scene.link === 'wins' && editor.innerText.includes('http')) { poll = slides = null; $('#card').innerHTML = '<p>example.com</p>'; }
+    if (scene.link === 'wins' && editor.innerText.includes('http')) later(() => { poll = slides = null; $('#card').innerHTML = `<p>${decodeURIComponent(scene.name || 'example.com')}</p>`; }, 1500);
     $('#bar').hidden = !!attached() || editor.innerText.includes('http');
     $('#send').disabled = !(editor.innerText.trim() || attached());
   };
@@ -71,18 +76,20 @@ function editDocument() {
   panel('Share a document', `<button id="choose" ${scene.lang ? view('media-document-share-select-file') : ''}><span>${t('Choose file')}</span></button><div id="preview"></div>`, done);
   inert($('#choose'), () => pick('.doc,.docx,.pdf,.ppt,.pptx', false, async ([file]) => {
     if (scene.lost) return;
+    if (scene.alert) $('#preview').innerHTML = `<p role="alert">${decodeURIComponent(scene.alert)}</p>`;
+    if (scene.alert && !scene.goeson) return;
     const pages = (await file.text()).match(/\/Type\s*\/Page\b/g)?.length || 0;
     if (!pages) return refused();
     let arrived = false;
     later(() => {
       $('#choose').hidden = true;
-      $('#preview').innerHTML = `<label>${t('Document title')}*<input placeholder="${t('Add a descriptive title to your document')}"></label><i>0/58</i><p id="count"></p>`;
+      $('#preview').innerHTML = `<label>${t('Document title')}*<input placeholder="${t('Add a descriptive title to your document')}" maxlength="${scene.cut || 58}"></label><i>0/58</i><p id="count"></p>`;
       const field = $('#preview input'), refresh = () => { $('#done').ariaDisabled = String(!(field.value && arrived) || !!scene.stuck); };
       field.oninput = refresh;
       later(() => { arrived = true; refresh(); }, 600);
       const shown = scene.pages || pages;
       later(() => { if (shown !== 'none') $('#count').textContent = `${shown} ${t('pages')}`; }, 1500);  // later than “Done”
-      finish(() => { slides = { name: file.name, title: field.value, pages, shown: $('#count').textContent || shown === 'none' ? shown : 0 }; composer(); });
+      finish(() => { slides = { name: file.name, title: field.value, pages, shown: $('#count').textContent || shown === 'none' ? shown : 0 }; if (scene.drops) slides = null; if (scene.cardpages === 'none') slides.shown = 'none'; composer(); });
     });
   }));
 }
@@ -123,6 +130,10 @@ function publish() {
   if (text.includes('OLDER')) return panel('Editor', '<p>You could not post this again.</p><a href="/feed/update/urn:li:share:11/">View post</a>');
   if (text.includes('TROUBLE')) return toast('Something went wrong. <a href="/feed/update/urn:li:share:11/">View post</a>');
   if (text.includes('SILENT')) return;
+  if (text.includes('OTHERS')) return toast('Anna commented on your post. <a href="/feed/update/urn:li:activity:5/">See</a>');
+  if (text.includes('PROCESSING')) return toast('Your post is being processed. <a href="/feed/update/urn:li:activity:5/">View post</a>');
+  if (text.includes('SHORT')) return toast('Done. <a href="/feed/update/urn:li:activity:78/">View post</a>');
+  if (text.includes('NOISE')) toast('Unable to load your notifications.');
   if (scene.window !== '0') app.innerHTML = '<dialog open><h2>Your post was successful</h2><a href="/feed/update/urn:li:share:77/?utm=x">View post</a></dialog>';
   if (scene.toast !== '0') toast('Post successful. <a href="/feed/update/urn:li:activity:78/?utm=x">View post</a>');
 }

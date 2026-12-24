@@ -13,6 +13,11 @@ body{margin:0} [role=button]{display:inline-block;padding:4px;cursor:pointer} .h
 const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '', is = (...names) => names.includes(scene), $ = s => document.querySelector(s);
 const PICTURE = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="9" height="16"/>';
 const foreign = is('foreign', 'foreign-label'), words = foreign ? { share: 'Xqzwv', discard: 'Vrrtl', alt: 'Bnmkt', ai: 'Plk Wert' } : { share: 'Share to story', discard: 'Discard', alt: 'Alternative text', ai: 'Add AI label' };
+if (is('drops-page')) document.cookie = 'i_user=; domain=.facebook.com; path=/; max-age=0';
+if (is('becomes-page')) document.cookie = 'i_user=99; domain=.facebook.com; path=/';
+const acting = (document.cookie.match(/i_user=(\d+)/) || [])[1];
+if (is('asks-again')) { document.body.innerHTML = '<form><input name="email"><input name="pass" type="password"></form>'; throw Error('signed out'); }
+if (is('checkpoint')) { location.replace('https://www.facebook.com/checkpoint/1501092823525282/'); throw Error('checkpoint'); }
 let file = null, moved = 0, alt = '', custom = false, sent = 0, ready = false;
 
 if (is('led-away') && !sessionStorage.seen || is('never-there')) { sessionStorage.seen = 1; location.replace('https://www.facebook.com/'); }
@@ -21,7 +26,7 @@ if (is('leaves-later') && !sessionStorage.seen) { sessionStorage.seen = 1; setTi
 const old = is('old');  // the form was a navigation until the end of October 2026
 $('#page').innerHTML = `<div ${old ? 'role="navigation"' : 'role="region" aria-label="Stories Creation Form"'} id="form">
     <h2>Your story</h2><div role="button" aria-label="Story privacy settings" aria-haspopup="dialog" id="privacy"><svg width="9" height="9"></svg></div>
-    <p>${is('robot-name') ? 'KI-Kunst AI' : 'Max'}</p><div id="tools"></div><div id="foot"></div></div>
+    <p>${is('robot-name') ? 'KI-Kunst AI' : !acting ? 'Max' : acting === '99' ? 'My Page' : 'Another Page'}</p><div id="tools"></div><div id="foot"></div></div>
   <div role="main" aria-label="Stories Creation Preview" id="main"></div>`;
 $('#privacy').onclick = () => { throw Error('nobody asked for that'); };
 $('#main').innerHTML = `<div role="button" class="tile" id="media"><img src='${PICTURE}'>Create a photo or video story</div><div role="button" class="tile"><img src='${PICTURE}'>Create a text story</div>
@@ -30,6 +35,7 @@ $('#media').onclick = () => { throw Error('opens a window of the system'); };
 if (is('share-anyway')) $('#foot').innerHTML = '<div role="button" aria-busy="false">Share to story</div>';
 if (is('slow')) { const field = $('input'); field.remove(); setTimeout(() => $('#main').append(field), 1800); }
 $('#page').addEventListener('change', e => { if (e.target.type === 'file') choose(e.target.files[0]); });
+if (is('late-notice')) setTimeout(() => dialog('<p>Now you can see who has watched your story.</p><div role="button" id="fine">OK</div>', '#fine', () => {}), 4000);
 if (is('notice', 'covered')) dialog(`<p>Now you can see who has watched your story.</p><div role="button" id="fine">${is('covered') ? 'Xqz' : 'OK'}</div>`, '#fine', () => {});
 
 function dialog(html, button, then) {
@@ -40,6 +46,7 @@ function toast(text) { $('#toast').innerHTML = `<span>${text}</span><div role="b
 
 function choose(chosen) {
   if (is('wrong-file')) return toast('This file type is not supported. Please select a photo or video instead.');
+  if (is('offline')) return toast('You are currently offline. Please check your connection and try again.');
   if (is('nothing', 'share-anyway')) return;
   file = chosen;
   addEventListener('beforeunload', e => e.preventDefault());
@@ -69,10 +76,11 @@ function choose(chosen) {
 }
 
 function panel(tool) {
+  $('#foot').className = is('alt-covers') && !$('#panel') ? 'hidden' : '';
   if ($('#panel')) { $('#panel').remove(); return; }  // the tool closes it as well
   if (is('late-alt') && !tool.dataset.tried) { tool.dataset.tried = 1; return; }
   tool.insertAdjacentHTML('afterend', `<div id="panel"><label><input type="radio" name="GENERATED" checked>May be an image of a test</label><label><input type="radio" name="CUSTOM">Custom</label>
-    <textarea disabled ${is('short-alt') ? 'maxlength="5"' : ''}></textarea>${is('no-done', 'bare') ? '' : '<div role="button">Back</div><div role="button" id="done">Done</div>'}</div>`);
+    <textarea disabled ${is('short-alt', 'alt-covers') ? 'maxlength="5"' : ''}></textarea>${is('no-done', 'bare') ? '' : '<div role="button">Back</div><div role="button" id="done">Done</div>'}</div>`);
   const [own, chosen] = $('#panel').querySelectorAll('input');
   chosen.onclick = () => { own.checked = false; $('textarea').disabled = false; };
   if ($('#done')) $('#done').onclick = () => { custom = chosen.checked; alt = $('textarea').value; $('#panel').remove(); };

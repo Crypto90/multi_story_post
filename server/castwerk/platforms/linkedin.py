@@ -19,13 +19,13 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
+from playwright.async_api import ElementHandle, Locator
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Locator
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from ..media import MediaError, MediaRule, probe
 from ..web import Web, tab
-from ._page import REFUSED, close_lists, length, letters, messages
+from ._page import REFUSED, close_lists, length, letters
 from .base import (
     Driver,
     DriverError,
@@ -51,7 +51,7 @@ WAIT = 90  # seconds for the answer to a sent post, one with files gets more
 OPEN = 30  # seconds for the editor to appear before the other address is tried
 READ = 60  # seconds for LinkedIn to look at a document, plus the time for the upload
 CARD = 30  # seconds until the composer shows the poll or the document, and for a new field in the poll
-HOLD = 20  # seconds the page stays open behind a document
+HOLD = 20  # seconds the page stays open behind a document or video
 TRIES, PAUSE = 5, 4  # how often “Done” is pressed, and the seconds in between
 BOX = "https://www.linkedin.com/preload/sharebox/"
 COMPOSE = "https://www.linkedin.com/sharing/compose"  # the address of the new composer
@@ -68,9 +68,11 @@ PROBLEM = re.compile(
 )
 # “My slides • 6 pages”, or “6 pages” in a line of its own. Any word will do, only the English one is known.
 COUNT = re.compile(r"(?:^|[•·|])\s*(\d+)\s*[^\W\d_]+\s*$", re.M)
-# Each link with the words of the window it stands in. A message has its own words, even above a window.
-WINDOW = """all => all.map(e => [e.href.split('?')[0],
-  e.closest('[role=alert], [class*="toast" i]') ? '' : e.closest('dialog, [role=dialog]')?.innerText || ''])"""
+# Each link with its own words, those of the message or window it stands in, and whether that is a message.
+AROUND_LINK = """all => all.map(e => {
+    const message = e.closest('[role=alert], [class*="toast" i]');
+    return [e.href.split('?')[0], e.innerText, (message || e.closest('dialog, [role=dialog]') || e).innerText, !!message];
+})"""
 # The words in a window without those in the editor, which may be the same.
 BESIDES_THE_EDITOR = """e => {
   const read = e => e.nodeType === 3 ? e.data : e.nodeType !== 1 || e.isContentEditable || !e.checkVisibility() ? ''
@@ -241,18 +243,18 @@ async def publish(job: Job) -> Result:
             await _attach(web, job, warnings, describe=False)
         if text:
             await _write(web, text)
-            if "http" in text and not job.files:
+            if "http" in text and (there or not job.files):
                 await web.page.wait_for_timeout(4000)  # the preview card of a link takes a moment
         if there:  # still, now that the text has changed the composer
             await _present(web, there, job.post_type)
-        await _audience(web, warnings)
+        await _audience(web, job, warnings, company)
         button = await web.enabled("send", job.patience)
         before = await _shown(web)
         job.commit(warnings)
         await button.evaluate("e => e.click()")
         url = await _posted(web, before, max(WAIT, job.patience) if video else WAIT + _transfer(job))
-        if pages:
-            # Another project saw planned posts lose their PDF, because the browser closed while LinkedIn was still sending it.
+        if pages or video:
+            # Another project saw planned posts lose their file, because the browser closed while LinkedIn was still sending it.
             with suppress(PlaywrightError):
                 await web.page.wait_for_timeout(HOLD * 1000)
         return Result(url, warnings)
@@ -333,20 +335,32 @@ async def _hand_over(web: Web, button: str, field: str, paths: list[Path]) -> No
         await chooser.set_files(paths)
 
 
-async def _taken(web: Web, name: str, seconds: float) -> None:
+async def _taken(web: Web, following: Locator, seconds: float) -> bool:
     """Wait until LinkedIn has accepted the file and shows what comes next."""
-    found = await web.first_of(["upload_error", name, "crashed"], seconds)
-    if found == "upload_error" or found == "crashed" and await web.seen("upload_error", 1):
-        raise Rejected(f"LinkedIn refused the file: {' '.join(await messages(web, 'upload_error'))}")
-    if found == "crashed":
-        raise DriverError("LinkedIn stopped with an error while it read the file")
+    now = asyncio.get_running_loop().time
+    end = now() + seconds
+    while now() < end:
+        if crashed := await web.seen("crashed"):
+            await web.page.wait_for_timeout(1000)  # the reason may follow a moment later
+        await web.stop_if_a_file_failed("upload_error")
+        if crashed:
+            raise DriverError("LinkedIn stopped with an error while it read the file")
+        if await following.count():
+            return True
+        await web.page.wait_for_timeout(400)
+    return False
+
+
+def _window(web: Web) -> Locator:
+    """The window with “Done”. Others, such as the one for private messages, may be open in front of it or behind it."""
+    return web.locate("done").filter(visible=True).last.locator("xpath=ancestor::*[self::dialog or @role='dialog'][1]")
 
 
 async def _attach(web: Web, job: Job, warnings: list[str], describe: bool = True) -> bool:
     """Returns False when LinkedIn's dialog for descriptions crashed and took the draft with it."""
     await _reveal(web, "add_media", "pictures and videos")
     await _hand_over(web, "add_media", "file", [file.path for file in job.files])
-    await _taken(web, "media_next", 300)
+    await _taken(web, web.locate("media_next").filter(visible=True), 300)
     await web.enabled("media_next", job.patience, "upload_error")
     alts = [file.alt for file in job.files if file.alt and file.kind == "image"]
     if describe and alts and len(job.files) == 1:
@@ -361,25 +375,32 @@ async def _attach(web: Web, job: Job, warnings: list[str], describe: bool = True
 
 async def _document(web: Web, job: Job, title: str, pages: int) -> Callable[[str], bool]:
     """Attach the PDF. Returns how to recognize it in the composer."""
-    paths = [job.files[0].path]
+    paths, others = [job.files[0].path], _lines(await _around(web), title)
     await _reveal(web, "document_entry", "documents")
     await _press(web, "document_entry")
     if await web.seen("document_pick", CARD):
         await _hand_over(web, "document_pick", "document_file", paths)
     else:
         await web.upload("document_file", paths)
-    await _taken(web, "document_title", READ + _transfer(job))
-    # The title comes first: without it “Done” stays disabled forever.
-    field = await web.find("document_title", 5)
-    await field.fill(title)
+    field = web.locate("document_title", _window(web)).filter(visible=True).first
+    if not await _taken(web, field, READ + _transfer(job)):
+        raise PageChanged("LinkedIn did not ask for the title of the document", hint="Nothing was posted. The upload may be stuck, or the page has changed.")
+    await field.fill(title)  # first of all: without a title “Done” stays disabled forever
     await web.enabled("done", job.patience, "upload_error")
     counted = await _counted(web, "", pages, READ + _transfer(job))  # “Done” can be enabled while pages are still missing
     if await field.input_value() != title:
         raise PageChanged("LinkedIn did not take the title of the document as it is", hint="Try a shorter one.")
-    await _finish(web, job, "document_title")
-    if not await _counted(web, title, pages, CARD) and not counted:
+    await _finish(web, job, await field.element_handle())
+    if await _counted(web, title, pages, CARD):
+        return lambda said: pages in page_counts(said, title)
+    if not counted:
         raise PageChanged("LinkedIn does not show how many pages it took, so the document could not be checked")
-    return lambda said: pages in page_counts(said, title) or bool(letters(title)) and shows(said, [title])
+    return lambda said: _lines(said, title) > others  # the title alone in a line. The card of a link may begin with the same words
+
+
+def _lines(said: str, wanted: str) -> int:
+    """How often this stands in a line of its own."""
+    return [_line(line) for line in said.split("\n")].count(wanted)
 
 
 async def _counted(web: Web, title: str, pages: int, seconds: float) -> bool:
@@ -401,7 +422,7 @@ async def _poll(web: Web, job: Job, question: str) -> Callable[[str], bool]:
     wanted = [question, *answers(job.options)]
     await _reveal(web, "poll_entry", "polls")
     await _press(web, "poll_entry")
-    fields = web.locate("poll_fields").filter(visible=True)  # the question, then the answers
+    fields = web.locate("poll_fields", _window(web)).filter(visible=True)  # the question, then the answers
     await _grown(web, fields, 3)
     while (there := await fields.count()) < len(wanted):
         if await web.seen("poll_add", 2):
@@ -415,7 +436,7 @@ async def _poll(web: Web, job: Job, question: str) -> Callable[[str], bool]:
     taken = [_line(value) for value in await fields.evaluate_all("all => all.map(e => e.value)")]
     if taken[: len(wanted)] != wanted or any(taken[len(wanted) :]):
         raise PageChanged("LinkedIn did not take the question and the answers of the poll as they are")
-    await _finish(web, job, "poll_fields")
+    await _finish(web, job, await fields.first.element_handle())
 
     def there(said: str) -> bool:
         return shows(said, wanted)
@@ -433,7 +454,9 @@ async def _grown(web: Web, fields: Locator, count: int) -> None:
 
 async def _set_duration(web: Web, place: int) -> None:
     """Choose by the place in the list, because the names are only known in English. The numbers in them prove the order."""
-    box = await web.find("poll_duration")
+    box = web.locate("poll_duration", _window(web)).filter(visible=True).first
+    if not await box.count():
+        raise PageChanged("LinkedIn shows no field for the duration of the poll")
     native = await box.evaluate("e => e.tagName === 'SELECT'")
     if not native:
         await box.evaluate("e => e.click()")
@@ -452,11 +475,16 @@ async def _set_duration(web: Web, place: int) -> None:
         raise PageChanged("the duration of the poll could not be set")
 
 
-async def _finish(web: Web, job: Job, field: str) -> None:
+async def _finish(web: Web, job: Job, field: ElementHandle) -> None:
     """Press “Done” until its window is gone. LinkedIn loses a click now and then, and nothing is public yet."""
     now = asyncio.get_running_loop().time
-    end, tries = now() + job.patience, 0
-    while await web.seen(field):
+    end, tries, there = now() + job.patience, 0, now()
+    while await field.is_visible():
+        if not await web.seen("done", 3):
+            if now() > there + READ + _transfer(job):
+                raise PageChanged(f"“Done” is gone, but the window for the {job.post_type} is still open", hint="Nothing was posted.")
+            continue
+        there = now()
         try:
             button = await web.enabled("done", 3, "upload_error" if job.files else "")
         except PageChanged:  # LinkedIn is busy, or the window has just closed
@@ -467,7 +495,8 @@ async def _finish(web: Web, job: Job, field: str) -> None:
             raise PageChanged(f"“Done” does not close the window for the {job.post_type}")
         tries += 1
         await button.evaluate("e => e.click()")
-        await web.gone(field, PAUSE)
+        with suppress(PlaywrightError):
+            await field.wait_for_element_state("hidden", timeout=PAUSE * 1000)
     await web.find("text", 60)
 
 
@@ -492,10 +521,13 @@ async def _present(web: Web, there: Callable[[str], bool], what: str) -> None:
         await web.page.wait_for_timeout(500)
 
 
-async def _audience(web: Web, warnings: list[str]) -> None:
+async def _audience(web: Web, job: Job, warnings: list[str], company: str) -> None:
     """Who will see the post is preset by LinkedIn, and that is not everyone on every account."""
     if await web.seen("audience"):
-        label = await web.locate("audience").filter(visible=True).first.evaluate("e => (e.ariaLabel || '') + '\\n' + e.innerText")
+        name, words = await web.locate("audience").filter(visible=True).first.evaluate("e => [e.innerText, e.ariaLabel || '']")
+        if company and name.strip():  # the address decides about the author. Only the user knows the name of the page
+            job.log(f"LinkedIn posts this as “{_line(name.strip().splitlines()[0])}”")
+        label = f"{words}\n{name}"
         if found := RESTRICTED.search(label):
             warnings.append(f"LinkedIn says “{found[0].strip()}”, so not everyone can see this post. You can change that in the composer on LinkedIn.")
 
@@ -537,9 +569,12 @@ async def _press(web: Web, name: str, seconds: float = 20) -> None:
 
 
 async def _shown(web: Web) -> list[Counter]:
-    """The links to posts, the messages and the crashes on the page. A link in a window counts when the window has good news."""
-    found = await web.locate("sent").filter(visible=True).evaluate_all(WINDOW)
-    links = [link for link, window in found if not window or confirms(window)]
+    """The links to the new post, the messages and the crashes on the page. LinkedIn also reports what happens to other
+    posts, so a link counts only with good news around it, or as “View post” in a message that says nothing bad."""
+    links = [
+        link for link, name, words, message in await web.locate("sent").filter(visible=True).evaluate_all(AROUND_LINK)
+        if confirms(words) or message and _line(name).casefold() == "view post" and not NOT_YET.search(words) and not PROBLEM.search(words)
+    ]
     texts = [await web.locate(name).filter(visible=True).all_inner_texts() for name in ("toast", "crashed")]
     return [Counter(links), *(Counter(" ".join(text.split())[:300] for text in some) for some in texts)]
 
@@ -563,7 +598,7 @@ async def _posted(web: Web, before: list[Counter], seconds: float) -> str:
                 raise Rejected(f"LinkedIn answered: {toast}")
             if PROBLEM.search(toast) and not doubt:
                 doubt, end = f"LinkedIn answered: {toast}", min(end, now() + WAIT)
-        if links and not doubt or said:  # “Something went wrong” may come with a link too, but to an older post
+        if links or said:
             return next(iter(links), "")
         said = bool(good)  # look once more, the link may follow a moment after the words
         if CHECK.search(web.page.url) or re.search(web.table["signed_out_url"], web.page.url):

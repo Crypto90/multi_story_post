@@ -20,9 +20,9 @@ from playwright.async_api import Request
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from ..media import MediaRule
-from ..web import Web, tab
+from ..web import BAD_FILE, Web, tab
 from ._meta import Answers, close_popups, confirmed, refuse, signed_in, typed
-from ._page import length
+from ._page import length, letters
 from .base import Driver, DriverError, Job, NeedsHuman, NeedsLogin, Option, PageChanged, Platform, PostType, Rejected, Result
 
 HOME = "https://www.facebook.com/"
@@ -94,7 +94,7 @@ PLATFORM = Platform(
             # named nowhere, 250 MB is what another project sends at most.
             rule=MediaRule(
                 min_count=1, max_count=1, min_aspect=9 / 16, max_aspect=9 / 16, target_aspect=9 / 16,
-                max_width=1080, video_mb=250, min_seconds=3, max_seconds=60,
+                max_width=1080, video_mb=250, min_seconds=3, max_seconds=60, slack=0,
             ),
             options=(Option("ai_label", "Label as made with AI", kind="switch", default=False),),
             max_alt=ALT,
@@ -152,14 +152,15 @@ async def publish(job: Job) -> Result:
         return Result(post.get("url", ""))
 
 
+async def _acting_page(web: Web) -> str:
+    """The number of the Page the browser is switched to. The cookie i_user exists only while it is one."""
+    return next((cookie["value"] for cookie in await web.page.context.cookies(HOME) if cookie["name"] == "i_user"), "")
+
+
 async def _act_as(web: Web, page: str) -> None:
-    """Facebook posts as whoever the browser is switched to. The cookie i_user exists only while that is a Page."""
-
-    async def is_page() -> bool:
-        return any(cookie["name"] == "i_user" for cookie in await web.page.context.cookies(HOME))
-
+    """Facebook posts as whoever the browser is switched to."""
     if not page:
-        if await is_page():
+        if await _acting_page(web):
             raise NeedsHuman(
                 "this browser is switched to a Page, so the post would not appear on your own profile",
                 hint="Open the account and switch back to your profile, or enter the address of the Page in its settings.",
@@ -170,7 +171,7 @@ async def _act_as(web: Web, page: str) -> None:
             if await web.click_if("switch", 4):
                 await web.page.wait_for_timeout(2500)
         await web.goto(page)
-    if not await is_page():
+    if not await _acting_page(web):
         raise NeedsHuman("could not switch to your Page", hint=SWITCH)
 
 
@@ -187,7 +188,7 @@ async def _arrived(web: Web, sign: str, error: str) -> None:
         return
     problem = web.locate(error).filter(visible=True).first
     if await problem.count() and (message := (await problem.inner_text()).strip()):
-        raise Rejected(f"Facebook refused the file: {message[:300]}")
+        raise (Rejected if BAD_FILE.search(message) else DriverError)(f"Facebook did not take the file: {message[:300]}")
     raise PageChanged("the file did not appear in the post")
 
 
@@ -245,6 +246,7 @@ async def _story(job: Job) -> Result:
         await _act_as(web, page)
         if page and not await web.seen("composer", SHOWN):  # the browser may act as another Page, and only its own one offers this field
             raise PageChanged("could not make sure that this browser acts as your Page", hint=SWITCH)
+        acting, name = await _acting_page(web), await _page_name(web) if page else ""
         await _open_creator(web, file.kind)
         before = await _pictures(web)
         await web.upload("story_file", [file.path])
@@ -258,6 +260,7 @@ async def _story(job: Job) -> Result:
         await _label(web, ai)
         await _stand_still(web, before)
         button = await web.enabled("share_story", 60, "story_failed")
+        await web.click_if("story_notice", 0)  # it may come late
         await button.click(trial=True)  # a window in front of it has to show up now and not after commit()
         answers = await _StoryAnswers(web, _creates_story).start()
         labels = await _labels(web)
@@ -268,12 +271,37 @@ async def _story(job: Job) -> Result:
             )
         if not ai and any(labels):
             warnings.append("The AI label could not be switched off.")
+        await _check_author(web, acting, name)
         job.commit(warnings)
         await button.click()
-        story = await confirmed(web, answers, _judge_story, "Facebook", WAIT)
+        try:
+            story = await confirmed(web, answers, _judge_story, "Facebook", WAIT)
+        except RuntimeError as error:
+            if " answered: " in str(error) and not answers.started and await _editor_is_back(web):  # a photo goes up before anything else
+                raise Rejected(f"{error}. No story was sent") from error
+            raise
         if file.kind == "video":
             job.log("Facebook may need some minutes until the video can be watched")
         return Result(story["url"], warnings)
+
+
+async def _page_name(web: Web) -> str:
+    names = [name.strip().split("\n")[0] for name in await web.locate("page_name").filter(visible=True).all_inner_texts() if name.strip()]
+    if not names:
+        raise PageChanged("could not read the name of your Page, so nobody would know who the story belongs to", hint=SWITCH)
+    return names[0]
+
+
+async def _check_author(web: Web, acting: str, name: str) -> None:
+    """The page for stories may act as somebody else than the one before. A mistake here would show the story of a Page to private friends."""
+    form = letters(" ".join(await web.locate("story_form").all_inner_texts()))
+    if await _acting_page(web) != acting or letters(name) not in form:
+        raise NeedsHuman(f"Facebook would not post this story as {f'“{name}”' if name else 'your own profile'}", hint=f"Nothing was posted. {SWITCH}")
+
+
+async def _editor_is_back(web: Web) -> bool:
+    share = web.locate("share_story").filter(visible=True).first
+    return "/stories/create" in web.page.url and await share.count() > 0 and await share.get_attribute("aria-busy") != "true"
 
 
 async def _open_creator(web: Web, kind: str) -> None:
@@ -288,6 +316,7 @@ async def _open_creator(web: Web, kind: str) -> None:
         if "/stories/create" in web.page.url and await field.count():
             break
     else:
+        await signed_in(web, "composer", seconds=1)  # a question for the password or a check has its own error
         error = PageChanged("Facebook did not open its page for new stories", hint="Open facebook.com/stories/create in the window of this account to see what it shows.")
         await web.explain(error)
         raise error
@@ -297,6 +326,14 @@ async def _open_creator(web: Web, kind: str) -> None:
 
 
 async def _describe(web: Web, alt: str) -> bool:
+    if await _write_description(web, alt):
+        return True
+    if await web.seen("story_alt_panel"):  # it may cover the button that sends, and the tool closes it as well
+        await web.click_if("story_alt_tool", 1)
+    return False
+
+
+async def _write_description(web: Web, alt: str) -> bool:
     """Replace the description that Facebook writes by itself. The name of this tool is known in English only, the German one is a guess."""
     panel = web.locate("story_alt_panel")
     try:

@@ -265,13 +265,14 @@ class Web:
             except PlaywrightError:
                 ready = False
             if stop:
-                await self._stop_if_a_file_failed(stop)
+                await self.stop_if_a_file_failed(stop)
             if ready:
                 return button
             await self.page.wait_for_timeout(700)
         raise PageChanged(f"“{name.replace('_', ' ')}” stayed disabled", hint="The upload may be stuck, or the page wants something else first.")
 
-    async def _stop_if_a_file_failed(self, name: str) -> None:
+    async def stop_if_a_file_failed(self, name: str) -> None:
+        """Look at the messages about files. Those that only say how far an upload is do not count."""
         texts: list[str] = []
         with suppress(PlaywrightError):  # the page is just changing
             texts = await self.locate(name).filter(visible=True).all_inner_texts()

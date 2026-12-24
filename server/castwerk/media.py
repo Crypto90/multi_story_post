@@ -60,6 +60,7 @@ class MediaRule:
     video_mb: float = 512
     min_seconds: float = 0
     max_seconds: float = 0
+    slack: float = 0.5  # how much longer a video may be, because most sites round. 0 where the rest would be cut off
     image_format: str = "jpeg"  # jpeg | keep
     still_seconds: float = 0  # turn an image into a clip of this length when only video is accepted
     alike: bool = False  # every file gets the shape of the first one
@@ -341,7 +342,7 @@ def check(rule: MediaRule, items: list[dict], fit: str = "auto") -> tuple[list[s
                 errors.append(f"{item['name']}: larger than {rule.document_mb:g} MB")
             continue
         if item["kind"] == "video":
-            if rule.max_seconds and item["duration"] > rule.max_seconds + 0.5:
+            if rule.max_seconds and item["duration"] > rule.max_seconds + rule.slack:
                 errors.append(f"{item['name']}: longer than {rule.max_seconds:g} seconds")
             if rule.min_seconds and item["duration"] < rule.min_seconds:
                 errors.append(f"{item['name']}: shorter than {rule.min_seconds:g} seconds")

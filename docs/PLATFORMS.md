@@ -15,10 +15,10 @@ None has posted to a live account yet. “Evidence” says how well the steps ar
 | TikTok video, photos | TikTok Studio in the browser | medium | video: other open projects; photos: disputed |
 | Instagram post, carousel, reel | website | medium | other open projects use the same steps |
 | Instagram story, highlight | private interface of the app (instagrapi) with your browser session | medium to high | library checked, sign-in untested |
-| Facebook | website | medium | profile: other open projects; Page: own knowledge |
+| Facebook | website | medium | profile: other open projects; Page: own knowledge; story: other open projects and Facebook's own page |
 | Threads | website | medium | start page documented by Meta, rest partly own knowledge |
 | Pinterest | website | medium | another open project |
-| LinkedIn | website | medium | profile: another open project; company page: own knowledge |
+| LinkedIn | website | medium | profile: other open projects; company page: own knowledge |
 | Ko-fi | website | medium | another open project, described as tested |
 | Snapchat | website | medium | mostly own knowledge |
 | Reddit | website | medium | weak, many steps from own knowledge |
@@ -49,7 +49,9 @@ app no longer offers them, this post type cannot work, for the original scripts 
 download it. LinkedIn is moving accounts to a new editor, and Castwerk knows both. Rehearse documents and polls once, above all on a company
 page: nobody has described them there. If the audience is preset to your connections only, Castwerk warns you.
 
-**Facebook.** A story is one photo, or one video of up to 60 seconds, without text and link. The people who see it are the ones you chose last.
+**Facebook.** A story is one photo, or one video of 3 to 60 seconds, without text and link: draw the text onto the picture first. The people
+who see it are the ones you chose last for stories. Facebook decides for each account whether its website takes videos as a story. The label
+for AI is only found when Facebook is set to English or German.
 
 **Ko-fi.** There is no interface for posts, and the terms bar automatic use. Your income runs through this account, so
 leave it on “I press the button”. An image post takes up to 8 pictures.
@@ -71,14 +73,14 @@ You type the answers once, and every poll of a post uses them. The text is the q
 | YouTube | 2 to 4, 65 characters each | without an end | none |
 | Instagram story | 2 to 4, as a sticker with a question of its own | as long as the story | the story itself |
 
-* **X** is replacing its editor. Where it shows the new one, Castwerk can only post polls of 1 day by itself. For another length choose
-  “I press the button” and set it by hand. A poll cannot be changed afterwards.
+* **X** is replacing its editor. Where it shows no boxes for the length, Castwerk can only post polls of 1 day by itself. For another length
+  choose “I press the button” and set it by hand. A poll cannot be changed afterwards.
 * **LinkedIn.** The poll has a field for its question. If you leave it empty, the text is the question. LinkedIn allows no polls about
   political opinions, medical information or other sensitive data.
 * **YouTube.** According to its own help pages, posts and polls are currently not available in Germany. Whether that is still so is not
   certain: a rehearsal shows if your channel has the editor.
-* **Instagram.** Look at your first story with a poll in the app. How the sticker looks is untested, and so are three or four answers. Together with a
-  link, the link sticker moves up.
+* **Instagram.** Look at your first story with a poll in the app. How the sticker looks is untested, and so are three or four answers, a poll
+  on a video, and a poll together with a link.
 
 ## What is not there
 

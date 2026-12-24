@@ -19,6 +19,8 @@
   "send": "[role=dialog] >> role=button[name=/^(Post|Posten|Publish|Veröffentlichen|Share now|Jetzt teilen)$/i]",
   "posted": ":not([contenteditable=true], [contenteditable=true] *, [role=article] *):text-matches(\"^(Your (post|reel) (has been|is now|was) (published|shared|posted)|Dein (Beitrag|Reel) wurde (veröffentlicht|geteilt|gepostet))\", \"i\")",
   "post_failed": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"^(your (post|reel|video) (could ?n.t|could not|can.t|cannot)|we (could ?n.t|could not|can.t|cannot) (post|publish|share)|you.re temporarily|we limit how often|dein (beitrag|reel) konnte nicht|du bist vorübergehend)\", \"i\")",
+  "page_name": "[role=main] h1",
+  "story_form": [":is([role=region], [role=navigation]):has(~ [role=main])", "[role=main] ~ :is([role=region], [role=navigation])"],
   "story_file": "input[type=file]",
   "story_notice": "[role=dialog] >> role=button[name=/^(OK|Close|Schließen)$/i]",
   "share_story": [

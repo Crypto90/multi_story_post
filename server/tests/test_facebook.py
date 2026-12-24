@@ -215,7 +215,8 @@ def story(make_job, samples, monkeypatch):
 @pytest.mark.parametrize(
     ("scene", "name"),
     [("", "tall.jpg"), ("", "tall.mp4"), ("old", "tall.jpg"), ("narrow", "tall.mp4"), ("canvas", "tall.jpg"), ("foreign", "tall.jpg"), ("names-only", "tall.jpg"),
-     ("notice", "tall.jpg"), ("early", "tall.jpg"), ("slow", "tall.jpg"), ("led-away", "tall.jpg"), ("leaves-later", "tall.jpg"), ("photos-only", "tall.jpg")],
+     ("notice", "tall.jpg"), ("late-notice", "tall.jpg"), ("early", "tall.jpg"), ("slow", "tall.jpg"), ("led-away", "tall.jpg"),
+     ("leaves-later", "tall.jpg"), ("photos-only", "tall.jpg")],
 )
 async def test_story(story, monkeypatch, scene, name):
     """Both layouts, a page in a language that nobody knows, and everything that may stand in the way."""
@@ -240,11 +241,31 @@ async def test_story_never_as_somebody_else(story, monkeypatch):
     monkeypatch.setattr(facebook, "signed_in", partial(_meta.signed_in, seconds=3))
     for scene, cookies, page, error in (
         ("", [("i_user", "99")], "", NeedsHuman), ("not-mine", [], MYPAGE, NeedsHuman), ("as-another", [("i_user", "55")], MYPAGE, PageChanged),
+        ("no-heading", [("i_user", "99")], MYPAGE, PageChanged),
     ):
         job, browsers = story(scene, cookies=cookies, options={"page": page})
         with pytest.raises(error):
             await publish(job)
         assert not browsers.stories() and not any("stories/create" in line for line in browsers.requests)
+
+
+@pytest.mark.parametrize(("scene", "cookies", "page", "who"), [
+    ("drops-page", [], MYPAGE, "My  ?Page"), ("becomes-page", [], "", "your own profile"), ("", [("i_user", "55")], MYPAGE, "My  ?Page"),
+])
+async def test_the_page_for_stories_acts_as_somebody_else(story, scene, cookies, page, who):
+    """The switch was right a moment before, or the browser acts as another Page of the same person."""
+    job, browsers = story(scene, cookies=cookies, options={"page": page})
+    with pytest.raises(NeedsHuman, match=f"would not post this story as .?{who}"):
+        await publish(job)
+    assert not browsers.stories() and job.state["committed"] == 0
+
+
+@pytest.mark.parametrize(("scene", "error"), [("asks-again", NeedsLogin), ("checkpoint", NeedsHuman)])
+async def test_a_sign_in_only_at_the_page_for_stories(story, monkeypatch, scene, error):
+    job, browsers = story(scene)
+    with pytest.raises(error):
+        await publish(job)
+    assert not browsers.stories()
 
 
 async def test_story_with_label_and_description(story):
@@ -276,7 +297,7 @@ async def test_story_with_a_label_nobody_wanted(story, scene, label, warnings):
     assert browsers.stories()[0]["ai"] is label
 
 
-@pytest.mark.parametrize("scene", ["no-alt", "short-alt", "no-done", "bare", "foreign"])
+@pytest.mark.parametrize("scene", ["no-alt", "short-alt", "alt-covers", "no-done", "bare", "foreign"])
 async def test_story_without_the_description(story, scene):
     """The last button next to the description must never be the one that sends the story."""
     job, browsers = story(scene, alt="Ein Hund am Strand", mode="rehearse")
@@ -296,6 +317,7 @@ async def test_story_cuts_a_long_description(story):
     [
         ("wrong-file", "tall.jpg", Rejected, "not supported"),
         ("upload-breaks", "tall.mp4", DriverError, "couldn.t be uploaded"),
+        ("offline", "tall.jpg", DriverError, "currently offline"),
         ("photos-only", "tall.mp4", PageChanged, "only photos"),
         ("never-there", "tall.jpg", PageChanged, "page for new stories"),
         ("covered", "tall.jpg", PageChanged, "did not react"),
@@ -307,7 +329,7 @@ async def test_story_refused_before_sending(story, scene, name, error, text):
     with pytest.raises(error, match=text) as caught:
         await publish(job)
     assert not browsers.stories() and job.state["committed"] == 0
-    assert caught.value.retry == (scene == "upload-breaks")
+    assert caught.value.retry == (scene in ("upload-breaks", "offline"))
 
 
 async def test_story_that_never_gets_ready(story, monkeypatch):
@@ -339,7 +361,6 @@ async def test_story_file_that_does_not_arrive(story, monkeypatch, scene):
     [
         ("silent", None, "did not confirm"),  # the page moves on although nothing was sent
         ("says-posted", None, "did not confirm"),
-        ("photo-breaks", None, "couldn.t be uploaded to your story"),
         ("", (0,), "connection"),
         ("early", (0,), "connection"),
         ("", (500, {}), "500"),
@@ -357,6 +378,14 @@ async def test_story_stays_uncertain(story, monkeypatch, scene, reply, text):
         await publish(job)
     assert type(caught.value) is RuntimeError and job.state["committed"] == 1
     assert len(browsers.stories()) == (scene in ("", "early"))
+
+
+async def test_story_whose_photo_never_went_up(story, monkeypatch):
+    """The photo is uploaded first. The editor is back, and no request for a story was ever sent."""
+    job, browsers = story("photo-breaks")
+    with pytest.raises(Rejected, match="couldn.t be uploaded to your story. No story was sent"):
+        await publish(job)
+    assert not browsers.stories() and job.state["committed"] == 1
 
 
 async def test_story_refused_by_name(story):
@@ -397,7 +426,7 @@ def test_story_in_the_editor():
         rule = PLATFORM.type("story").rule
         return media.check(rule, [{"name": "a", "kind": "video", "width": 1080, "height": 1920, "duration": 9, "size": 1, **file}])[0]
 
-    assert not errors() and not errors(duration=60) and not errors(kind="image", duration=0)
+    assert not errors() and not errors(duration=60) and "longer than 60" in errors(duration=60.2)[0] and not errors(kind="image", duration=0)
     assert "shorter than 3" in errors(duration=2.9)[0] and "longer than 60" in errors(duration=61)[0]
     assert "at least one" in check("facebook", "story")["errors"][0]
     assert "at most 1 file" in check("facebook", "story", media=[1, 2])["errors"][0]
