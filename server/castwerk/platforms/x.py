@@ -127,8 +127,8 @@ PLATFORM = Platform(
             max_text=LIMIT,
             needs_text=True,
             alt_text="",
-            note="The text is the question. X is changing its editor: where it shows the new one, Castwerk can only post polls of 1 day by itself.",
-            options=(answers_of(ANSWERS, ANSWER), Option("duration", "Open for", kind="select", default=DAY, choices=LENGTHS)),
+            note="The text is the question. X is changing its editor. Where it shows no boxes for the length, Castwerk can only post polls of 1 day by itself.",
+            options=(answers_of(ANSWERS, ANSWER, count=length), Option("duration", "Open for", kind="select", default=DAY, choices=LENGTHS)),
         ),
     ),
     account_options=(
@@ -225,7 +225,7 @@ async def _set_length(web: Web, minutes: int) -> None:
 
 
 async def _length_shown(web: Web) -> int:
-    """In minutes, or 0 when the page does not say it in a known way. The new editor has a button like “Ends in 24h” instead of the three boxes."""
+    """In minutes, or 0 when the page does not say it in a known way. One source saw a button like “Ends in 24h” instead of the three boxes."""
     if await web.locate("poll_days").filter(visible=True).count():
         boxes = [await (await web.find(name, 5)).input_value() for name in ("poll_days", "poll_hours", "poll_minutes")]
         return sum(int(value) * size for value, size in zip(boxes, UNITS.values(), strict=True)) if all(map(str.isdigit, boxes)) else 0

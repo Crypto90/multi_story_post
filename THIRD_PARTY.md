@@ -40,6 +40,12 @@ The order of steps and the names of buttons on some websites were learned from t
 * xrs, MIT, https://github.com/TheGreatSageEqualToHeaven/xrs
 * Astra-Deck, MIT, https://github.com/SysAdminDoc/Astra-Deck
 * bycoda, MIT, https://github.com/bahadryalcn/bycoda
+* automatedLinkedIn, MIT, https://github.com/dharmendrashah/automatedLinkedIn
+* AI-Driven-LinkedIn-Post-Engine, MIT, https://github.com/amansharma2005/AI-Driven-LinkedIn-Post-Engine
+* linkedin_engagement_manager, MIT, https://github.com/christopherqueenconsulting/linkedin_engagement_manager
+* skills, MIT, https://github.com/HT-Moh/skills and https://github.com/amigoscode/skills
+* capture, MIT, https://github.com/crouton-labs/capture
+* hackathon-auto-archiver, MIT, https://github.com/djhmateer/hackathon-auto-archiver
 * PostyBirb, BSD-3-Clause, https://github.com/mvdicarlo/postybirb
 * Danbooru, BSD-2-Clause, https://github.com/danbooru/danbooru
 

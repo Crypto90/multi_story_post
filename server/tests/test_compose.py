@@ -138,5 +138,11 @@ def test_an_answer_is_counted_like_the_field_for_it(check):
     assert "10 characters too long" in check("mastodon", "poll", {"answers": ["a", link]}, text="Which one?")[0]
 
 
+def test_a_poll_with_a_question_of_its_own_is_not_empty(check):
+    assert check("linkedin", "poll", {"answers": ["a", "b"], "question": "Which one?"}, text="") == []
+    assert "needs a question" in " ".join(check("linkedin", "poll", {"answers": ["a", "b"]}, text=""))
+    assert "the post is empty" in check("linkedin", "poll", {}, text="")
+
+
 def test_a_poll_takes_no_files(check):
     assert "takes no media" in check("discord", "poll", {"answers": ["a", "b"]}, files=["photo"], text="Friday?")

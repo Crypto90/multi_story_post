@@ -239,8 +239,16 @@ async def test_the_editor_and_the_driver_refuse_the_same_polls(make_job, samples
     assert not browsers.requests and job.state["committed"] == 0
 
 
+async def test_a_refused_card_is_no_proof_that_nothing_went_out(make_job, quick):
+    """The page goes on although the poll was refused, and nobody knows what became of the post."""
+    browsers = PollSite((500, "{}"), card=(400, {"errors": [{"message": "The choice is too long", "code": 131}]}), scene="sends-anyway")
+    with pytest.raises(RuntimeError, match="did not confirm"):
+        await publish(make_job("x", "poll", "Hi?", browsers=browsers, options={"answers": ["a", "b"]}))
+    assert len(browsers.sent(API)) == 1
+
+
 def test_a_poll_that_fits():
-    for given in (["a", "b"], ["x" * 25, "🎉" * 12, "c", "d"]):
+    for given in (["a", "b"], ["x" * 25, "🎉" * 12, "c", "d"], ["Ja, twitch.tv/me", "日" * 25]):
         assert check("x", "poll", {"answers": given, "duration": "5"}, text="x" * 256, link="https://example.com")["errors"] == []
 
 
@@ -257,7 +265,7 @@ async def test_poll(make_job, quick, page):
 
 @pytest.mark.parametrize("minutes", [int(value) for value, _ in x.LENGTHS])
 async def test_every_length(make_job, quick, minutes):
-    """X locks the hours at 7 days, and changes the minutes by itself when everything is 0."""
+    """X locks the hours at 7 days. The stand-in also changes the minutes by itself when everything is 0."""
     browsers = PollSite(with_card("poll4choice_text_only"))
     await publish(make_job("x", "poll", "Hi?", browsers=browsers, options={"answers": ["a", "b", "c", "d"], "duration": str(minutes)}))
     assert browsers.poll() == (["a", "b", "c", "d"], minutes)

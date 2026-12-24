@@ -142,7 +142,7 @@ PLATFORM = Platform(
                 "Higher risk: for stories Castwerk does not use the website, but the interface of the phone app through the unofficial"
                 " library instagrapi. Instagram may ask you to confirm the sign-in in the app. Stories cannot be handed over to you:"
                 " they are always sent automatically. Look at your first story with a poll in the app: how the sticker looks is not"
-                " tested, and neither are polls with three or four answers."
+                " tested, and neither are polls with three or four answers, on a video, or together with a link."
             ),
         ),
     ),
@@ -357,8 +357,8 @@ async def _story(job: Job) -> Result:
                 job.uncommit()
             raise known from error
     warnings = []
-    if polls and not await _has_poll(client, story.id, polls[0].options):
-        warnings.append("The story is online, but its poll could not be found in it. Please look at the story in the app.")
+    if polls and (missing := await _missing(client, story.id, polls[0].options, bool(links))):
+        warnings.append(f"The story is online, but {missing}. Please look at the story in the app.")
     if highlight:
         try:
             await asyncio.to_thread(_highlight, client, highlight, story.id)
@@ -397,19 +397,24 @@ def _polls(options: dict) -> list:
     return [_library().types.StoryPoll(question=question, options=given, **POLL_PLACE)]
 
 
-async def _has_poll(client, story_id: str, given: list[str]) -> bool:
-    """Ask Instagram for the story. The one that the upload returns only repeats our own request."""
+async def _missing(client, story_id: str, given: list[str], link: bool) -> str:
+    """Ask Instagram for the story and say what it lacks. The one that the upload returns only repeats our own request."""
+    found = "Castwerk could not check its poll"
     for _ in range(LOOKS):
         await asyncio.sleep(PAUSE)
         try:
             story = await asyncio.to_thread(client.story_info, story_id, use_cache=False)
         except Exception as error:
-            if "StoryNotFound" in {kind.__name__ for kind in type(error).__mro__}:
-                continue  # a new story appears with a delay
-            return False
+            if {kind.__name__ for kind in type(error).__mro__} & (SIGNED_OUT | CHECK | BLOCKED):
+                break
+            continue  # a new story appears with a delay, and a connection may break off
         if any(poll.id and [" ".join(str(answer).split()) for answer in poll.options] == given for poll in story.polls):
-            return True
-    return False
+            if story.links or not link:
+                return ""
+            found = "its link could not be found in it"
+        else:
+            found = "its poll could not be found in it"
+    return found
 
 
 def _connect(session: str, memory: Path):

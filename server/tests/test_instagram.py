@@ -210,6 +210,7 @@ class Stub:
     calls: list = []
     fail: dict = {}
     stickers: list = []
+    no_link = False
     online: list = []  # what story_info finds: errors, or the polls as (id, answers). After that: what was sent
 
     def __init__(self, **settings):
@@ -255,7 +256,8 @@ class Stub:
         found = self.online.pop(0) if self.online else [("901", poll.options) for poll in self.stickers if isinstance(poll, Poll)]
         if isinstance(found, Exception):
             raise found
-        return types.SimpleNamespace(polls=[types.SimpleNamespace(id=number, options=options) for number, options in found])
+        links = [] if self.no_link else [link for link in self.stickers if not isinstance(link, Poll)]
+        return types.SimpleNamespace(polls=[types.SimpleNamespace(id=number, options=options) for number, options in found], links=links)
 
     def user_highlights(self, user_id, amount=0):
         self._do("user_highlights", user_id)
@@ -336,21 +338,27 @@ async def test_story_with_a_poll_and_a_link(library, phone_job, samples, name):
 
 
 async def test_story_that_shows_up_late(library, phone_job, samples):
-    library.online = [error_class("ClientError", "ClientNotFoundError", "StoryNotFound"), [], [("901", ["A", "B", "C", "D"])]]
+    late, broken = error_class("ClientError", "ClientNotFoundError", "StoryNotFound"), error_class("ClientError", "ClientConnectionError")
+    library.online = [late, broken, [("901", ["A", "B", "C", "D"])]]
     result = await publish(phone_job([samples / "tall.jpg"], options={"question": "Na?", "answers": "A\nB\nC\nD"}))
     assert not result.warnings and names(library).count("story_info") == 3
 
 
 @pytest.mark.parametrize(
-    ("online", "looks"),
-    [([[]] * 9, 4), ([[(None, ["Tetris", "Pong"])]] * 9, 4), ([[("901", ["Tetris"])]] * 9, 4), ([error_class("ClientError", "PrivateError", "LoginRequired")] * 9, 1)],
+    ("online", "looks", "words"),
+    [
+        ([[]] * 9, 4, "poll could not be found"), ([[(None, ["Tetris", "Pong"])]] * 9, 4, "poll could not be found"),
+        ([[("901", ["Tetris"])]] * 9, 4, "poll could not be found"),
+        ([error_class("ClientError", "PrivateError", "LoginRequired")] * 9, 1, "could not check its poll"),
+        ([error_class("ClientError", "ClientConnectionError")] * 9, 4, "could not check its poll"),
+    ],
 )
-async def test_story_without_its_poll_is_a_warning(library, phone_job, samples, online, looks):
+async def test_story_without_its_poll_is_a_warning(library, phone_job, samples, online, looks, words):
     """It is online for certain, so it must neither fail nor go out again."""
     library.online = list(online)
     job = phone_job([samples / "tall.jpg"], options=POLL)
     result = await publish(job)
-    assert result.url and "poll could not be found" in result.warnings[0] and len(result.warnings) == 1
+    assert result.url and words in result.warnings[0] and len(result.warnings) == 1
     assert names(library).count("photo") == 1 and names(library).count("story_info") == looks and job.state["committed"] == 1
 
 
@@ -375,6 +383,12 @@ async def test_editor_and_driver_refuse_the_same_poll_stickers(library, phone_jo
     with pytest.raises(Rejected):
         await publish(job)
     assert not library.calls and job.state["committed"] == 0
+
+
+async def test_story_that_lost_its_link(library, phone_job, samples, monkeypatch):
+    monkeypatch.setattr(library, "no_link", True)
+    result = await publish(phone_job([samples / "tall.jpg"], link="https://twitch.tv/ich", options=POLL))
+    assert result.url and "link could not be found" in result.warnings[0] and len(result.warnings) == 1
 
 
 def test_the_note_tells_what_is_untested():

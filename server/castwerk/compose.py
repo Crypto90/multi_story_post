@@ -75,7 +75,8 @@ def check_target(db: Database, post: dict, account: dict, post_type: str, option
         errors.append("needs a link")
     if kind.needs_title and not text.strip() and not str(merged.get("title") or post["title"]).strip():
         errors.append("needs a title or a text")
-    if not media and not text.strip() and not link and not any(option.key == "title" and option.required for option in kind.options):
+    alone = any(option.key == "title" and option.required or option.kind == "answers" and answers(merged) for option in kind.options)
+    if not media and not text.strip() and not link and not alone:
         errors.append("the post is empty")
     for option in driver.platform.account_options:
         if option.required and not str(account["options"].get(option.key) or "").strip():

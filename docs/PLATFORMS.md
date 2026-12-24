@@ -45,6 +45,12 @@ descriptions of Shorts are not clickable, and videos above 15 minutes need a cha
 **Twitch.** In October 2026 Twitch moved clips into “Stream Recaps”. Reports differ on what is left of stories. If your
 app no longer offers them, this post type cannot work, for the original scripts just as little as for Castwerk.
 
+**LinkedIn.** A document is one PDF of up to 100 MB and 300 pages, or up to 20 pictures that become its pages. Everyone who sees the post can
+download it. LinkedIn is moving accounts to a new editor, and Castwerk knows both. Rehearse documents and polls once, above all on a company
+page: nobody has described them there. If the audience is preset to your connections only, Castwerk warns you.
+
+**Facebook.** A story is one photo, or one video of up to 60 seconds, without text and link. The people who see it are the ones you chose last.
+
 **Ko-fi.** There is no interface for posts, and the terms bar automatic use. Your income runs through this account, so
 leave it on “I press the button”. An image post takes up to 8 pictures.
 
@@ -67,6 +73,8 @@ You type the answers once, and every poll of a post uses them. The text is the q
 
 * **X** is replacing its editor. Where it shows the new one, Castwerk can only post polls of 1 day by itself. For another length choose
   “I press the button” and set it by hand. A poll cannot be changed afterwards.
+* **LinkedIn.** The poll has a field for its question. If you leave it empty, the text is the question. LinkedIn allows no polls about
+  political opinions, medical information or other sensitive data.
 * **YouTube.** According to its own help pages, posts and polls are currently not available in Germany. Whether that is still so is not
   certain: a rehearsal shows if your channel has the editor.
 * **Instagram.** Look at your first story with a poll in the app. How the sticker looks is untested, and so are three or four answers. Together with a

@@ -292,13 +292,13 @@ def poll(make_job, browsers, text="Was spielen wir?", given=("Tetris", "Pong"), 
 async def test_poll_with_everything(make_job, channel):
     """The page of the replica only sends what was typed with keys, and the second one has fields that are full after 65 characters."""
     browsers = Tube()
-    given = ["Jäger & Sammler", "x" * 65, "  Pokémon   🎮", "Menü"]
+    given = ["Jäger & Sammler", "x" * 63 + "ßü", "  Pokémon   🎮", "Menü"]
     job = poll(make_job, browsers, "Was spielen wir?\n\nHeute Abend #live", given, channel, link="https://example.com")
     result = await publish(job)
     assert result.url == "https://www.youtube.com/post/UgkxNEW_1-a" and job.state["committed"] == 1
     assert [warning.split(" shows")[0] for warning in result.warnings] == ["YouTube"]  # only the one about links
     [body] = sent(browsers)
-    assert body["answers"] == ["Jäger & Sammler", "x" * 65, "Pokémon 🎮", "Menü"] and body["files"] == 0
+    assert body["answers"] == ["Jäger & Sammler", "x" * 63 + "ßü", "Pokémon 🎮", "Menü"] and body["files"] == 0
     assert body["text"].split() == ["Was", "spielen", "wir?", "Heute", "Abend", "#live", "https://example.com"]
 
 
@@ -308,9 +308,23 @@ async def test_poll_with_two_answers_from_a_script(make_job):
     assert result.url and not result.warnings and sent(browsers) == [{"text": "Was spielen wir?", "files": 0, "answers": ["Ja", "Nein"]}]
 
 
-async def test_poll_that_went_out_without_its_answers(make_job):
+async def test_an_answer_that_no_real_key_can_finish(make_job):
+    browsers = Tube()
+    job = poll(make_job, browsers, given=["Ja", "ü" * 65], channel="UCfull00000")
+    with pytest.raises(PageChanged, match="cannot be typed"):
+        await publish(job)
+    assert job.state["committed"] == 0 and not pressed(browsers)
+
+
+async def test_a_question_that_is_also_an_answer(make_job):
+    result = await publish(poll(make_job, Tube(), "Pizza", given=["Pizza", "Pasta"]))
+    assert result.url and not result.warnings
+
+
+@pytest.mark.parametrize(("text", "channel"), [("Tetris oder Pong?", "UCnoanswers"), ("🎮 Tetris oder Pong?", "UCpictures0")])
+async def test_poll_that_went_out_without_its_answers(make_job, text, channel):
     """Neither the older poll with the same answers nor the question counts."""
-    job = poll(make_job, Tube(), "Tetris oder Pong?", channel="UCnoanswers")
+    job = poll(make_job, Tube(), text, channel=channel)
     result = await publish(job)
     assert result.url.endswith("/post/UgkxNEW_1-a") and "answers were not seen" in result.warnings[0] and job.state["committed"] == 1
 
@@ -333,6 +347,22 @@ async def test_poll_that_the_page_does_not_take(make_job, channel, message):
     with pytest.raises(PageChanged, match=message):
         await publish(job)
     assert job.state["committed"] == 0 and not pressed(browsers)
+
+
+async def test_an_empty_answer_never_goes_out(make_job):
+    browsers = Tube()
+    job = poll(make_job, browsers, given=["Ja", "Nein"], channel="UCthree0000")
+    with pytest.raises(PageChanged, match="answers of the poll did not arrive"):
+        await publish(job)
+    assert job.state["committed"] == 0 and not pressed(browsers)
+
+
+@pytest.mark.parametrize("kind", ["community", "poll"])
+async def test_an_editor_that_does_not_open_says_nothing_about_germany(make_job, monkeypatch, kind):
+    monkeypatch.setattr(youtube, "EDITOR_SECONDS", 2)
+    options = {"channel": "UCstuck0000", **({"answers": ["a", "b"]} if kind == "poll" else {})}
+    with pytest.raises(PageChanged, match="could not find “editor”"):
+        await publish(make_job("youtube", kind, "Hallo", options=options, browsers=Tube()))
 
 
 async def test_poll_clear_no(make_job):

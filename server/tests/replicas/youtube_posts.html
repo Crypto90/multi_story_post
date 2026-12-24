@@ -24,12 +24,14 @@ const card = (id, age, text = '', answers = []) => {
   const box = document.createElement('ytd-backstage-post-thread-renderer');
   box.innerHTML = `<a href="/post/${id}">${age}</a><p></p>` + answers.map(() => '<div><span></span> <span>0%</span></div>').join('');
   box.querySelector('p').innerText = text;
+  if (at('UCpictures')) box.querySelector('p').innerHTML = text.replace(/\p{Extended_Pictographic}/gu, '<img alt="$&">');  // emoji are pictures here
   answers.forEach((answer, i) => { box.querySelectorAll('div > span:first-child')[i].textContent = answer; });
   return box;
 };
 const old = () => posts.append(card('UgkxOLDER', '2 days ago', 'Was spielen wir?', ['Tetris', 'Pong']));
 if (!at('UCslowlist')) old();
 if ($('#start')) start.onclick = () => {
+  if (at('UCstuck')) return;
   composer.innerHTML = `<yt-formatted-string id="contenteditable-textarea"><div id="contenteditable-root" contenteditable="true"></div></yt-formatted-string>
     <p>To make external links clickable, complete a one-time verification <button>Verify</button></p>
     <button aria-label="Add an image" id="image">Image</button><button aria-label="Add an image poll">Image poll</button>
@@ -55,7 +57,7 @@ if ($('#start')) start.onclick = () => {
   if ($('#poll-button')) $('#poll-button button').onclick = () => {
     state.answers = [];
     panel.innerHTML = '<ytd-poll-attachment></ytd-poll-attachment><div id="add-option"><button>Add answer</button></div>';
-    answer(); answer(); refresh();
+    answer(); answer(); if (at('UCthree')) answer(); refresh();
     if (at('UCforgets')) $('#contenteditable-root').innerText = '';
     $('#add-option button').onclick = () => { if (!at('UConlytwo')) setTimeout(() => { answer(); refresh(); }, 300); };
   };
@@ -81,7 +83,7 @@ if ($('#start')) start.onclick = () => {
     await fetch('/youtubei/v1/backstage/create_post?prettyPrint=false', { method: 'POST', body: JSON.stringify({ text: text(), files: state.files.length, ...(state.answers && { answers: state.answers }) }) });
     const words = text();
     composer.innerHTML = '';
-    if (!words.includes('NOLINK')) setTimeout(() => posts.prepend(card('UgkxNEW_1-a', 'just now', words, at('UCnoanswers') ? [] : state.answers ?? [])), 800);
+    if (!words.includes('NOLINK')) setTimeout(() => posts.prepend(card('UgkxNEW_1-a', 'just now', words, at('UCnoanswers') || at('UCpictures') ? [] : state.answers ?? [])), 800);
   };
 };
 </script>

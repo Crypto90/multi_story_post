@@ -470,12 +470,13 @@ async def _open_editor(web: Web) -> None:
         return
     try:
         await web.click("open_editor", EDITOR_SECONDS)
-        await web.find("editor", EDITOR_SECONDS)
     except PageChanged as error:  # signed out or a captcha would be another error
         raise PageChanged(
             f"YouTube shows no editor for posts here. {NOT_IN_GERMANY}",
-            hint="Open the account and look at the Posts tab. If the editor is there, the right channel may not be selected, or the page has changed.",
+            hint="It also offers none to supervised accounts and channels made for kids. Open the account and look at the Posts tab."
+            " If the editor is there, the right channel may not be selected, or the page has changed.",
         ) from error
+    await web.find("editor", EDITOR_SECONDS)
 
 
 async def _add_poll(web: Web, given: list[str]) -> None:
@@ -510,8 +511,17 @@ async def _type(field: Locator, answer: str) -> None:
     await field.press_sequentially(answer, delay=20)
     # What a US keyboard does not have, such as ü or an emoji, is inserted. So the last thing is always a real key.
     await field.press("Space")
-    if await field.input_value() != answer:  # a full field takes no space
+    if await field.input_value() != answer:
         await field.press("Backspace")
+        return
+    # The field is full and takes no space. So the last letter that every keyboard has is typed once more.
+    place = next((place for place in reversed(range(len(answer))) if " " < answer[place] <= "~"), None)
+    if place is None:
+        raise PageChanged(f"the answer “{answer}” fills the whole field and cannot be typed", hint="Nothing was published. Shorten it by one character.")
+    for _ in answer[place + 1 :]:
+        await field.press("ArrowLeft")
+    await field.press("Backspace")
+    await field.press_sequentially(answer[place])
 
 
 async def _new_post(web: Web, answers: list[dict], before: str, old: str) -> str:
@@ -551,12 +561,16 @@ AROUND = """(links, id) => {
 
 
 async def _shows(web: Web, post: str, question: str, given: list[str]) -> bool:
-    """A poll without its answers is the known failure, and the editor does not show it."""
+    """A poll without its answers is the known failure, and the editor does not show it. The question may hold the same words."""
+
+    def count(answer: str, text: str) -> int:
+        return len(re.findall(rf"(?<!\w){re.escape(answer)}(?!\w)", " ".join(text.split())))
+
     end = time.monotonic() + LOOK
     with suppress(PlaywrightError):  # the post is online, whatever happens to the page now
         while time.monotonic() < end:
-            text = " ".join((await web.locate("post_link").evaluate_all(AROUND, post)).split()).replace(" ".join(question.split()), " ")
-            if all(re.search(rf"(?<!\w){re.escape(answer)}(?!\w)", text) for answer in given):
+            text = await web.locate("post_link").evaluate_all(AROUND, post)
+            if all(count(answer, text) > count(answer, question) for answer in given):
                 return True
             await web.page.wait_for_timeout(700)
     return False

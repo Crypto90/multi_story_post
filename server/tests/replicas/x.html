@@ -87,7 +87,7 @@ send.onclick = async () => {
   const texts = [...document.querySelectorAll('#parts [contenteditable]')].map(e => e.innerText);
   const files = attachments.querySelectorAll('img, video').length;
   const card_uri = choices() ? await card() : undefined;
-  if (card_uri === '') { toast("Something went wrong, but don’t fret — let’s give it another shot."); return; }
+  if (card_uri === '' && scene !== 'sends-anyway') { toast("Something went wrong, but don’t fret — let’s give it another shot."); return; }
   for (const [number, text] of texts.entries()) {
     const answer = await fetch('/i/api/graphql/Ab-1_c/CreateTweet', { method: 'POST', body: JSON.stringify({ text, media: number ? 0 : files, alt, variables: scene === 'drops-poll' ? {} : { card_uri } }) });
     const body = await answer.json().catch(() => ({}));
