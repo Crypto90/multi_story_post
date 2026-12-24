@@ -77,7 +77,7 @@ class Telegram:
         if length(fields.get("caption", "")) > 1024:
             return self.no(400, "Bad Request: message caption is too long")
         self.sent.append((method, fields, files))
-        message = {"message_id": 40 + len(self.sent), "chat": self.chat}
+        message = {"message_id": 40 + len(self.sent), "chat": self.chat, **({"poll": {"id": "1"}} if method == "sendPoll" else {})}
         return self.ok([message, {**message, "message_id": 99}] if method == "sendMediaGroup" else message)
 
     @staticmethod
@@ -297,7 +297,7 @@ def test_no_descriptions():
 async def test_poll(telegram, make_job, samples):
     options = {"answers": ["Yes", "No"], "duration": "86400", "multiple": True, "below": "Tell me why.", "topic": "7"}
     result = await publish(make_job("telegram", "poll", "Stream on Friday?", secrets=SECRETS, link="https://twitch.tv/me", options=options))
-    assert result.url == "https://t.me/castwerk/41"
+    assert result.url == "https://t.me/castwerk/41" and not result.warnings
     method, fields, _ = telegram.sent[0]
     assert method == "sendPoll" and fields["question"] == "Stream on Friday?" and fields["options"] == [{"text": "Yes"}, {"text": "No"}]
     assert fields["description"] == "Tell me why.\nhttps://twitch.tv/me" and fields["open_period"] == 86400 and fields["allows_multiple_answers"] is True

@@ -17,6 +17,13 @@
   "topic": ["[role=dialog] [aria-label=\"Community or topic\"]", "[role=dialog] [aria-label*=\"Thema\"]"],
   "topic_input": ["input[type=search][placeholder=\"Community or topic\"]", "input[type=search][placeholder*=\"Thema\"]"],
   "topic_choice": ":is([role=option], [role=menuitem], [role=button], li):has(:text-is(\"{topic}\"))",
+  "poll_button": [
+    "[role=dialog]:has([contenteditable=true]) >> role=button[name=/\\bpoll\\b|umfrage|アンケート/i]",
+    "[role=menu] >> role=button[name=/\\bpoll\\b|umfrage|アンケート/i]",
+    "role=menuitem[name=/\\bpoll\\b|umfrage|アンケート/i]"
+  ],
+  "poll_menu": "[role=dialog]:has([contenteditable=true]) >> role=button[name=/^(More|Mehr)$/i]",
+  "poll_choice": ":nth-match([role=dialog]:has([contenteditable=true]) input[maxlength=\"25\"], {n})",
   "send": "[role=dialog] >> role=button[name=/^(Post|Posten)$/i] >> nth=-1",
   "editor": "[role=dialog]:has([contenteditable=true])",
   "posted": ":not([contenteditable=true], [contenteditable=true] *, [data-pressable-container] *):text-matches(\"^(Posted|Gepostet)\\\\.?$\", \"i\")",

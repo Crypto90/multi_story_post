@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 import pypdfium2 as pdfium
-from PIL import Image, ImageOps
+from PIL import Image, ImageCms, ImageOps
 
 PIXEL = 0.75  # points per pixel: 96 pixels are one inch
 MEMORY = 2 * 1024**3
@@ -49,18 +49,31 @@ def clean(path: str, target: str) -> None:
     copy.save(target)
 
 
+def _plain(data: bytes) -> bytes:
+    """A page of a PDF knows neither how the camera was held nor the wide colors of a phone, so both are applied here."""
+    with Image.open(io.BytesIO(data), formats=("JPEG",)) as picture:
+        profile = picture.info.get("icc_profile")
+        wide = profile and "srgb" not in ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(profile))).lower()
+        if not wide and picture.mode in ("RGB", "L") and picture.getexif().get(0x0112, 1) in (0, 1):
+            return data
+        turned, out = ImageOps.exif_transpose(picture), io.BytesIO()
+        if wide:
+            turned = ImageCms.profileToProfile(turned, ImageCms.ImageCmsProfile(io.BytesIO(profile)), ImageCms.createProfile("sRGB"), outputMode="RGB")
+        turned.convert("RGB").save(out, "JPEG", quality=95, subsampling=0, icc_profile=None)
+        return out.getvalue()
+
+
 def bind(target: str, *pictures: str) -> None:
-    document = pdfium.PdfDocument.new()
+    document, first = pdfium.PdfDocument.new(), None
     for path in pictures:
-        data = Path(path).read_bytes()
-        with Image.open(io.BytesIO(data), formats=("JPEG",)) as picture:
-            if picture.getexif().get(0x0112, 1) not in (0, 1):  # a PDF does not know this note of the camera
-                turned = io.BytesIO()
-                ImageOps.exif_transpose(picture).save(turned, "JPEG", quality=95, subsampling=0)
-                data = turned.getvalue()
+        data = _plain(Path(path).read_bytes())
         image = pdfium.PdfImage.new(document)
         image.load_jpeg(io.BytesIO(data), inline=True)  # as it is, so the quality stays
-        width, height = (side * PIXEL for side in image.get_px_size())
+        across, down = image.get_px_size()
+        first = first or (across * PIXEL, down * PIXEL)
+        width, height = first[0], first[0] * down / across  # all pages are equally wide, whatever the pictures are
+        if abs(height / first[1] - 1) < 0.02:
+            height = first[1]
         image.set_matrix(pdfium.PdfMatrix().scale(width, height))
         page = document.new_page(width, height)
         page.insert_obj(image)
@@ -75,7 +88,7 @@ def main() -> None:
     name, *paths = sys.argv[1:]
     try:
         print(json.dumps({"look": look, "draw": draw, "clean": clean, "bind": bind}[name](*paths)))
-    except (pdfium.PdfiumError, MemoryError, ValueError) as error:
+    except (pdfium.PdfiumError, ImageCms.PyCMSError, MemoryError, OSError, ValueError) as error:
         raise SystemExit("this PDF is damaged or too large") from error
 
 

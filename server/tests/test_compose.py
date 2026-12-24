@@ -132,5 +132,11 @@ def test_the_answers_of_a_poll(check, answers, words):
     assert words in errors[0] if words else not errors
 
 
+def test_an_answer_is_counted_like_the_field_for_it(check):
+    """In the text of a post, X and Mastodon count every link as 23 characters."""
+    link = "https://example.com/" + "x" * 40
+    assert "10 characters too long" in check("mastodon", "poll", {"answers": ["a", link]}, text="Which one?")[0]
+
+
 def test_a_poll_takes_no_files(check):
     assert "takes no media" in check("discord", "poll", {"answers": ["a", "b"]}, files=["photo"], text="Friday?")

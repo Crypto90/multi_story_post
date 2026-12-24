@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from contextlib import asynccontextmanager
 from urllib.parse import parse_qs, urlsplit
 
@@ -7,7 +8,7 @@ import pytest
 from conftest import FakeBrowsers
 
 from castwerk.compose import check_target
-from castwerk.platforms.base import File, NeedsLogin, PageChanged, Rejected, StopBeforeSending
+from castwerk.platforms.base import DriverError, File, Job, NeedsLogin, PageChanged, Rejected, StopBeforeSending
 from castwerk.platforms.kofi import PLATFORM, length, publish, to_html
 
 PAGES = {"https://ko-fi.com/": "kofi.html"}
@@ -18,34 +19,50 @@ def sent(browsers):
     return [json.loads(parse_qs(urlsplit(r.split(" ", 1)[1]).query)["body"][0]) for r in found]
 
 
-class Answering(FakeBrowsers):
-    """Ko-fi answers to a new post with this status and after this time."""
+def posted(browsers):
+    return [*sent(browsers), *browsers.images]
 
-    def __init__(self, status: int, seconds: float, **more) -> None:
-        super().__init__(PAGES)
-        self.status, self.seconds, self.more = status, seconds, more
+
+class Kofi(FakeBrowsers):
+    """Ko-fi answers to a new post with this status and after this time. ``lost`` pictures do not arrive."""
+
+    def __init__(self, status: int = 200, seconds: float = 0, body: str = '{"success":true}', lost: int = 0, scene: str = "", pages=PAGES, **more) -> None:
+        super().__init__(pages, [{"name": "scene", "value": scene, "domain": "ko-fi.com", "path": "/"}] if scene else [])
+        self.status, self.seconds, self.body, self.lost, self.more = status, seconds, body, lost, more
+        self.names: list[str] = []
+        self.images: list[dict] = []
 
     @asynccontextmanager
     async def attached(self, *args, **more):
         async with super().attached(*args, **more) as context:
             async def answer(route):
                 self.requests.append(f"{route.request.method} {route.request.url}")
+                if "AddGalleryItem" in route.request.url:
+                    self.images.append(json.loads(route.request.post_data))
                 await asyncio.sleep(self.seconds)
-                await route.fulfill(status=self.status, body="{}", **self.more)
+                await route.fulfill(status=self.status, body=self.body, **self.more)
+
+            async def upload(route):
+                name = re.search(rb'filename="([^"]+)"', route.request.post_data_buffer)[1].decode()
+                self.names.append(name)
+                arrived = len(self.names) > self.lost
+                await route.fulfill(status=200, json=[{"ExternalId": f"id-{name}" if arrived else None, "OriginalFileName": name}])
 
             await context.route("**/sent?*", answer)
+            await context.route("**/Gallery/AddGalleryItem", answer)
+            await context.route("**/api/media/gallery-item/upload*", upload)
             yield context
 
 
 @pytest.fixture
 def post(make_job):
     async def run(kind, text="", files=(), mode="auto", handle="mia", pages=PAGES, title="", link="", browsers=None, **options):
-        browsers = browsers or FakeBrowsers(pages)
+        browsers = browsers or Kofi(pages=pages)
         job = make_job("kofi", kind, text, files, mode=mode, browsers=browsers, title=title, link=link, options={"handle": handle, **options})
         run.job, run.browsers = job, browsers
         result = await publish(job)
-        assert job.state["committed"] == 1 and len(sent(browsers)) == 1
-        return result, sent(browsers)[0]
+        assert job.state["committed"] == 1 and len(posted(browsers)) == 1
+        return result, posted(browsers)[0]
 
     return run
 
@@ -103,14 +120,47 @@ async def test_update_with_picture(post, samples):
 @pytest.mark.parametrize("audience,label", [("everyone", "Everyone (Public)"), ("supporters", "All supporters"), ("members", "Members only")])
 async def test_image(post, samples, audience, label):
     result, body = await post("image", "Beschreibung", [samples / "tall.jpg"], title="Mein Bild", audience=audience)
-    assert result.url == "https://ko-fi.com/mia/posts"
-    assert body == {"kind": "image", "title": "Mein Bild", "text": "Beschreibung", "file": "tall.jpg", "audience": label, "later": False}
+    assert result.url == "https://ko-fi.com/i/INEW1" and not result.warnings  # an older post has the same title
+    assert body == {
+        "Title": "Mein Bild", "Description": "Beschreibung", "Audience": label, "ScheduleEnabled": False, "UploadAsIndividualImages": False,
+        "ImageUploadIds": ["id-tall.jpg"],
+    }
+
+
+async def test_several_images_in_one_post(post, samples):
+    names = ["wide.jpg", "tall.jpg", "square.png"]
+    result, body = await post("image", "Drei", [samples / name for name in names], title="Neu")
+    assert body["ImageUploadIds"] == [f"id-{name}" for name in names] and result.url == "https://ko-fi.com/i/INEW1" and not result.warnings
+    result, _ = await post("image", "Ohne Titel", [samples / name for name in names])
+    assert result.url == "https://ko-fi.com/mia/posts"  # without a title nobody knows which one it is
+
+
+@pytest.mark.parametrize(("scene", "lost", "error", "words"), [
+    ("", 1, DriverError, "only 1 of 2 pictures"), ("apart", 0, PageChanged, "for each picture"), ("single", 0, PageChanged, "only one picture"),
+])
+async def test_never_incomplete_and_never_in_pieces(post, samples, monkeypatch, scene, lost, error, words):
+    monkeypatch.setattr(Job, "patience", 3)
+    with pytest.raises(error, match=words):
+        await post("image", "Zwei", [samples / "wide.jpg", samples / "tall.jpg"], title="Neu", browsers=Kofi(scene=scene, lost=lost))
+    assert post.job.state["committed"] == 0 and not post.browsers.images
+
+
+@pytest.mark.parametrize("body", ['{"success":false}', "", "<html>"])
+async def test_the_status_of_the_answer_is_not_enough(post, samples, monkeypatch, body):
+    monkeypatch.setattr("castwerk.platforms.kofi.WAIT", 3)
+    with pytest.raises(RuntimeError, match="did not confirm"):
+        await post("image", "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Kofi(body=body))
+
+
+async def test_characters_around_the_answer(post, samples):
+    result, _ = await post("image", "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Kofi(body='\x00\x07{"success": true}\x03'))
+    assert result.url
 
 
 async def test_never_public_when_the_audience_cannot_be_set(post, samples):
     with pytest.raises(PageChanged, match="cannot be chosen as audience"):
         await post("image", "Nur für euch", [samples / "tall.jpg"], title="STUCK", audience="members")
-    assert post.job.state["committed"] == 0 and not sent(post.browsers)
+    assert post.job.state["committed"] == 0 and not posted(post.browsers)
 
 
 async def test_article(post, samples):
@@ -152,7 +202,7 @@ async def test_a_form_that_is_gone_confirms_nothing(post, samples, monkeypatch, 
     monkeypatch.setattr("castwerk.platforms.kofi.WAIT", 3)
     with pytest.raises(RuntimeError, match="did not confirm"):
         await post(kind, "VANISH", [samples / "wide.jpg"], title="VANISH")
-    assert post.job.state["committed"] == 1 and not sent(post.browsers)
+    assert post.job.state["committed"] == 1 and not posted(post.browsers)
 
 
 @pytest.mark.parametrize("kind", ["update", "image"])
@@ -160,14 +210,14 @@ async def test_a_form_that_is_gone_confirms_nothing(post, samples, monkeypatch, 
 async def test_a_bad_answer_stays_uncertain_although_the_form_closes(post, samples, monkeypatch, kind, status, more):
     monkeypatch.setattr("castwerk.platforms.kofi.WAIT", 3)
     with pytest.raises(RuntimeError, match="did not confirm"):
-        await post(kind, "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Answering(status, 0, **more))
-    assert post.job.state["committed"] == 1 and len(sent(post.browsers)) == 1
+        await post(kind, "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Kofi(status, 0, **more))
+    assert post.job.state["committed"] == 1 and len(posted(post.browsers)) == 1
 
 
 async def test_a_slow_upload_is_not_cut_off(post, samples, monkeypatch):
     monkeypatch.setattr("castwerk.platforms.kofi.WAIT", 1)
-    result, _ = await post("image", "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Answering(200, 4))
-    assert result.url == "https://ko-fi.com/mia/posts"
+    result, _ = await post("image", "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Kofi(200, 4))
+    assert result.url
 
 
 @pytest.mark.parametrize("kind", ["update", "article"])
@@ -181,7 +231,7 @@ async def test_the_own_text_is_no_message(post, kind):
 async def test_never_sends_by_itself(post, samples, kind, mode):
     with pytest.raises(StopBeforeSending) as stop:
         await post(kind, "Hallo", [samples / "wide.jpg"], mode=mode, title="Titel")
-    assert stop.value.shot and not sent(post.browsers) and post.job.state["committed"] == 0
+    assert stop.value.shot and not posted(post.browsers) and post.job.state["committed"] == 0
     assert bool(post.browsers.left_open) == (mode == "assist")
 
 

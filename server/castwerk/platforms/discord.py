@@ -139,8 +139,6 @@ async def _send(client: httpx.AsyncClient, address: str, params: dict, message: 
         answer = {}
     code = reply.status_code
     if reply.is_success and answer.get("id"):
-        if "poll" in message and not answer.get("poll"):
-            raise RuntimeError("Discord took the message, but does not mention the poll")
         return answer
     if code in (401, 404):
         raise NeedsLogin("this webhook does not exist any more")
@@ -190,6 +188,8 @@ async def publish(job: Job) -> Result:
                 if isinstance(error, DriverError) and not isinstance(error, Rejected):
                     job.uncommit()  # a clear answer, or no connection: this message does not exist
                 raise
+            if poll and not answer.get("poll"):
+                warnings.append("The message is online, but Discord does not mention the poll.")
             first = first or answer
     # Only the webhook knows the server, a message does not name it.
     return Result(f"https://discord.com/channels/{server}/{first['channel_id']}/{first['id']}" if server else "", warnings)

@@ -97,7 +97,7 @@ PLATFORM = Platform(
             max_alt=ALT,
             note="Only servers with Mastodon 4.6 or newer take pictures or a video in a poll.",
             options=(
-                answers_of(ANSWERS, ANSWER),
+                answers_of(ANSWERS, ANSWER, count=graphemes),
                 Option("duration", "Open for", kind="select", default="86400", choices=SECONDS),
                 Option("multiple", "Several answers per person", kind="switch", default=False),
                 Option("hide_totals", "Hide the result until the end", kind="switch", default=False),

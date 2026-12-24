@@ -1,10 +1,14 @@
 """PDF files in the media library, and pictures that become the pages of one."""
 
 import re
+import struct
+import subprocess
+import sys
 
 import pypdfium2 as pdfium
 import pytest
 from pdfs import LOCKED, PLAIN
+from PIL import Image
 from test_media import add, files, pipeline  # noqa: F401  (fixtures)
 
 from castwerk import media
@@ -78,3 +82,35 @@ def test_the_rules():
     assert "larger than 100 MB" in check(DOCUMENT, [{**slides, "size": 101 * media.MB}])[0][0]
     assert check(DOCUMENT, [photo, wide])[1] == ["wide.jpg: will be fitted with a blurred border"]
     assert check(MediaRule(max_count=3), [photo, slides])[0] == ["slides.pdf: only image or video files are accepted"]
+
+
+def display_p3() -> bytes:
+    """The color profile of an iPhone in its simplest form: three primaries and one gamma."""
+    def number(value: float) -> bytes:
+        return struct.pack(">i", round(value * 65536))
+
+    def xyz(*values: float) -> bytes:
+        return b"XYZ \0\0\0\0" + b"".join(map(number, values))
+
+    gamma = b"curv" + struct.pack(">IIHH", 0, 1, round(2.2 * 256), 0)
+    name = b"Display P3\0"
+    tags = {
+        b"desc": b"desc\0\0\0\0" + struct.pack(">I", len(name)) + name + bytes(80 - len(name) % 4), b"cprt": b"text\0\0\0\0none", b"wtpt": xyz(0.9642, 1, 0.8249),
+        b"rXYZ": xyz(0.5151, 0.2412, -0.0011), b"gXYZ": xyz(0.2920, 0.6922, 0.0419), b"bXYZ": xyz(0.1571, 0.0666, 0.7841), b"rTRC": gamma, b"gTRC": gamma, b"bTRC": gamma,
+    }
+    table, data = struct.pack(">I", len(tags)), b""
+    for key, value in tags.items():
+        value += bytes(-len(value) % 4)
+        table += key + struct.pack(">II", 128 + 4 + 12 * len(tags) + len(data), len(value))
+        data += value
+    head = struct.pack(">I4sI4s4s4s12x4s", 128 + len(table) + len(data), b"lcms", 0x02100000, b"mntr", b"RGB ", b"XYZ ", b"acsp")
+    return (head + bytes(28) + number(0.9642) + number(1) + number(0.8249)).ljust(128, b"\0") + table + data
+
+
+def test_the_colors_of_a_phone_stay_the_same(tmp_path):
+    """The numbers of a color mean something else in Display P3, and a PDF would show it paler."""
+    Image.new("RGB", (64, 64), (200, 100, 60)).save(tmp_path / "phone.jpg", quality=95, icc_profile=display_p3())
+    Image.new("RGB", (64, 64), (200, 100, 60)).save(tmp_path / "plain.jpg", quality=95)
+    subprocess.run([sys.executable, "-m", "castwerk.pdf", "bind", tmp_path / "out.pdf", tmp_path / "phone.jpg", tmp_path / "plain.jpg"], check=True)
+    phone, plain = (page.render().to_pil().convert("RGB").getpixel((20, 20)) for page in pdfium.PdfDocument(tmp_path / "out.pdf"))
+    assert phone[0] > plain[0] + 8 and phone[2] < plain[2] - 5 and max(abs(a - b) for a, b in zip(plain, (200, 100, 60), strict=True)) < 4

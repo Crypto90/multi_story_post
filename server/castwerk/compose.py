@@ -14,6 +14,8 @@ from .platforms.base import Option, answers, text_limit
 def _answers(option: Option, options: dict, length: Callable[[str], int]) -> list[str]:
     """What is wrong with the answers of a poll."""
     given, errors = answers(options), []
+    if not given and not option.required:
+        return []
     if len(given) < option.min_items:
         errors.append(f"a poll needs at least {option.min_items} answers")
     if len(given) > option.max_items:
@@ -83,7 +85,7 @@ def check_target(db: Database, post: dict, account: dict, post_type: str, option
         if value in (None, "", []) and option.key == "title":
             value = post["title"].strip()
         if option.kind == "answers":
-            errors += _answers(option, merged, driver.platform.text_length)
+            errors += _answers(option, merged, option.count or driver.platform.text_length)
         elif option.required and (value in (None, "", []) or isinstance(value, str) and not value.strip()):
             errors.append(f"{option.label} is missing")
         elif option.max_length and isinstance(value, str) and driver.platform.text_length(value) > option.max_length:

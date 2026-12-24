@@ -1,6 +1,7 @@
-"""YouTube through its own websites: YouTube Studio for videos and Shorts, the Posts tab for community posts.
+"""YouTube through its own websites: YouTube Studio for videos and Shorts, the Posts tab for community posts and polls.
 
 Selectors come from Vespera, social-auto-upload and the publisher notes of Khasky (all MIT licensed).
+Those of the poll come from the notes of CodeMonkey-Mike. That project has no licence, so only the names were taken.
 """
 
 from __future__ import annotations
@@ -8,13 +9,30 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextlib import suppress
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from ..media import MediaRule
 from ..web import Web, tab
 from ._page import REFUSED, close_lists, length, letters, listen, messages
-from .base import Driver, DriverError, Job, NeedsHuman, Option, PageChanged, Platform, PostType, Rejected, Result, left_out
+from .base import (
+    Driver,
+    DriverError,
+    Job,
+    NeedsHuman,
+    Option,
+    PageChanged,
+    Platform,
+    PostType,
+    Rejected,
+    Result,
+    answers,
+    answers_of,
+    left_out,
+)
 
 UPLOAD = "https://www.youtube.com/upload"
 CHANNEL = re.compile(r"/channel/(UC[\w-]+)")
@@ -26,8 +44,14 @@ ABANDONED = re.compile(r"abandon|(could ?n.t|could not|cannot|can.t) be processe
 BROKEN = re.compile(r"(upload|processing)[^.]*fail|fail[^.]*upload|(hochladen|upload|verarbeitung)[^.]*(fehlgeschlagen|abgebrochen)", re.I)
 WINDOW_SECONDS = 25  # how long Studio may take to show its upload window
 UPLOAD_SECONDS = 45 * 60
+EDITOR_SECONDS = 20  # how long the parts of the editor for posts may take to appear
 WAIT = 90  # seconds for a word about the post
+LOOK = 15  # seconds until the new post shows the answers of its poll
 TAGS = 500
+TEXT, ANSWERS, ANSWER = 10_000, 4, 65  # of a post, and of the answers of a poll
+POSTS = ("community", "poll")  # everything on the Posts tab
+NOT_IN_GERMANY = "According to YouTube's own help, posts are currently not available in Germany"
+TRY_IT = "Whether that is still so is not certain: a rehearsal shows if your channel has the editor."
 # The requests that publish, from memory: no source confirms the names. Studio also saves a draft with the first one,
 # and only the request that ends the draft counts.
 SAVE = re.compile(r"/video_manager/metadata_update")
@@ -74,7 +98,7 @@ def _plain(text: str) -> str:
 
 def final_text(post_type: str, text: str, link: str) -> str:
     whole = f"{text}\n{link}".strip() if left_out(text, link) else text
-    return close_lists(whole) if post_type == "community" else _plain(whole)
+    return close_lists(whole) if post_type in POSTS else _plain(whole)
 
 
 def measure(post_type: str, text: str, link: str, _options: dict) -> int:
@@ -91,7 +115,7 @@ def problems(post_type: str, _text: str, _link: str, options: dict) -> list[str]
     found = []
     if options.get("channel") and not channel_id(options["channel"]):
         found.append("the channel ID in the settings of this account is not right, it starts with UC")
-    if post_type != "community":
+    if post_type not in POSTS:
         # YouTube counts the commas, and two quotes around a tag with spaces.
         tags = clean_tags(options.get("tags")).split(", ")
         over = length(",".join(f'"{tag}"' if " " in tag else tag for tag in tags)) - TAGS
@@ -154,9 +178,19 @@ PLATFORM = Platform(
             label="Community post",
             # Shape and size as in YouTube's help. Ten pictures is the figure of its API, the website may take fewer.
             rule=MediaRule(kinds=("image",), max_count=10, image_mb=16, min_aspect=0.4, max_aspect=2.5, image_format="keep"),
-            max_text=10_000,
-            note="Text with or without pictures on the Posts tab of your channel. Always public.",
+            max_text=TEXT,
+            note=f"Text with or without pictures on the Posts tab of your channel. Always public. {NOT_IN_GERMANY}. {TRY_IT}",
             alt_text="",
+        ),
+        PostType(
+            key="poll",
+            label="Poll",
+            rule=MediaRule(max_count=0),
+            max_text=TEXT,
+            needs_text=True,
+            note=f"The text is the question, the link goes below it. On the Posts tab of your channel, always public. {NOT_IN_GERMANY}. {TRY_IT}",
+            alt_text="",
+            options=(answers_of(ANSWERS, ANSWER),),
         ),
     ),
     account_options=(
@@ -174,7 +208,7 @@ async def publish(job: Job) -> Result:
         raise Rejected("with everything that is added to it, the text is too long for YouTube")
     if found := problems(job.post_type, job.text, job.link, job.options):
         raise Rejected(found[0])
-    return await (_community if job.post_type == "community" else _video)(job, text)
+    return await (_community if job.post_type in POSTS else _video)(job, text)
 
 
 # ---------------------------------------------------------------- videos and Shorts
@@ -392,18 +426,27 @@ async def _published(web: Web, own: str, answers: list[dict]) -> None:
     raise RuntimeError("YouTube did not confirm the video" + (f": {said}" if said else ""))
 
 
-# ---------------------------------------------------------------- community posts
+# ---------------------------------------------------------------- community posts and polls
+
+
+def _poll(job: Job) -> list[str]:
+    given = answers(job.options)
+    different = len({answer.casefold() for answer in given}) == len(given)
+    if not job.text.strip() or not 2 <= len(given) <= ANSWERS or not different or max(map(length, given)) > ANSWER:
+        raise Rejected(f"a poll on YouTube takes a question and 2 to {ANSWERS} different answers of {ANSWER} characters")
+    return given
 
 
 async def _community(job: Job, text: str) -> Result:
     warnings = []
+    given = _poll(job) if job.post_type == "poll" else []
     channel = channel_id(job.option("channel"))
     async with tab(job, f"https://www.youtube.com/{f'channel/{channel}/posts' if channel else 'my_community'}?hl=en") as web:
-        await web.click_if("consent", 1)
-        if not await web.seen("editor", 2):
-            await web.click("open_editor")
+        await _open_editor(web)
         await web.fill("editor", text)
-        if job.files:
+        if given:
+            await _add_poll(web, given)
+        elif job.files:
             warnings += await _attach(web, job)
         if "http" in text and await web.seen("links_need_check"):
             warnings.append("YouTube shows links as plain text until you confirm them once for this channel, see “Verify” below the text field.")
@@ -412,10 +455,63 @@ async def _community(job: Job, text: str) -> Result:
         await web.seen("post_link", 8)
         before, _ = await _newest_post(web)
         old = letters(" ".join(await messages(web, "post_error")))
-        answers = listen(web.page, CREATE)
+        replies = listen(web.page, CREATE)
         job.commit(warnings)
         await button.click()
-        return Result(f"https://www.youtube.com/post/{await _new_post(web, answers, before, old)}", warnings)
+        post = await _new_post(web, replies, before, old)
+        if given and not await _shows(web, post, job.text, given):
+            warnings.append("The post is online, but its answers were not seen on the page. Please check that the poll is complete.")
+        return Result(f"https://www.youtube.com/post/{post}", warnings)
+
+
+async def _open_editor(web: Web) -> None:
+    await web.click_if("consent", 1)
+    if await web.seen("editor", 2):
+        return
+    try:
+        await web.click("open_editor", EDITOR_SECONDS)
+        await web.find("editor", EDITOR_SECONDS)
+    except PageChanged as error:  # signed out or a captcha would be another error
+        raise PageChanged(
+            f"YouTube shows no editor for posts here. {NOT_IN_GERMANY}",
+            hint="Open the account and look at the Posts tab. If the editor is there, the right channel may not be selected, or the page has changed.",
+        ) from error
+
+
+async def _add_poll(web: Web, given: list[str]) -> None:
+    question = letters(await (await web.find("editor")).inner_text())
+    await web.click("add_poll", EDITOR_SECONDS)
+    fields = await _answer_fields(web, len(given))
+    for number, answer in enumerate(given):
+        await _type(fields.nth(number), answer)
+    if [await field.input_value() for field in await fields.all()] != given:
+        raise PageChanged("the answers of the poll did not arrive on the page", hint="Nothing was published.")
+    if letters(await (await web.find("editor")).inner_text()) != question:
+        raise PageChanged("the question changed while the answers were typed", hint="Nothing was published.")
+
+
+async def _answer_fields(web: Web, wanted: int) -> Locator:
+    """The poll starts with two answers. Every other one needs a click."""
+    await web.find("poll_answer", EDITOR_SECONDS)
+    await web.page.wait_for_timeout(500)
+    fields = web.locate("poll_answer").filter(visible=True)
+    while (there := await fields.count()) < wanted:
+        await web.click("add_answer", EDITOR_SECONDS)
+        try:
+            await fields.nth(there).wait_for(timeout=5000)
+        except PlaywrightTimeout as error:
+            raise PageChanged(f"YouTube offers only {there} answers for this poll", hint="Nothing was published.") from error
+    return fields
+
+
+async def _type(field: Locator, answer: str) -> None:
+    """With real keys: a project that posts polls reports that YouTube shows an inserted text, but publishes the poll without it."""
+    await field.click()
+    await field.press_sequentially(answer, delay=20)
+    # What a US keyboard does not have, such as ü or an emoji, is inserted. So the last thing is always a real key.
+    await field.press("Space")
+    if await field.input_value() != answer:  # a full field takes no space
+        await field.press("Backspace")
 
 
 async def _new_post(web: Web, answers: list[dict], before: str, old: str) -> str:
@@ -443,6 +539,27 @@ async def _newest_post(web: Web) -> tuple[str, str]:
         if found := re.search(r"/post/([\w-]+)", link):
             posts[found[1]] = f"{posts.get(found[1], '')} {text}"
     return next(iter(posts.items()), ("", ""))
+
+
+# The text of one post: everything around its link that holds no link to another post.
+AROUND = """(links, id) => {
+    const own = link => link.href.split('/post/')[1].split(/[?&#/]/)[0] === id, others = links.filter(link => !own(link));
+    let box = links.find(own);
+    while (box?.parentElement && !others.some(link => box.parentElement.contains(link))) box = box.parentElement;
+    return box ? box.innerText : '';
+}"""
+
+
+async def _shows(web: Web, post: str, question: str, given: list[str]) -> bool:
+    """A poll without its answers is the known failure, and the editor does not show it."""
+    end = time.monotonic() + LOOK
+    with suppress(PlaywrightError):  # the post is online, whatever happens to the page now
+        while time.monotonic() < end:
+            text = " ".join((await web.locate("post_link").evaluate_all(AROUND, post)).split()).replace(" ".join(question.split()), " ")
+            if all(re.search(rf"(?<!\w){re.escape(answer)}(?!\w)", text) for answer in given):
+                return True
+            await web.page.wait_for_timeout(700)
+    return False
 
 
 async def _attach(web: Web, job: Job) -> list[str]:

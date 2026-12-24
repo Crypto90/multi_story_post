@@ -121,7 +121,7 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   /** All polls of a post have the same answers, so they are typed once. */
   const change = (pick: Pick, options: Options) => set({
     picks: picks.map((other) => (keyOf(other) === keyOf(pick) ? { ...other, options }
-      : options.answers !== pick.options.answers && isPoll(typeOf(other)) ? { ...other, options: { ...other.options, answers: options.answers } } : other)),
+      : options.answers !== pick.options.answers && isPoll(typeOf(pick)) && isPoll(typeOf(other)) ? { ...other, options: { ...other.options, answers: options.answers } } : other)),
   })
   const applyToSame = (pick: Pick) => {
     const platform = store.account(pick.account_id)!.platform
@@ -368,7 +368,8 @@ function fitting({ rule }: PostType, files: Media[]): number[] | null {
   return kept.length && kept.length < files.length ? kept.map((item) => item.id) : null
 }
 
-const isPoll = (type?: PostType) => !!type?.options.some((option) => option.kind === 'answers')
+/** A post that is a poll. A story may carry one too, but has a question of its own. */
+const isPoll = (type?: PostType) => !!type?.options.some((option) => option.kind === 'answers' && option.required)
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -469,7 +470,7 @@ function Tailor({ post, pick, type, draft, onChange, onAlt, platformName, accoun
   const ownText = typeof options.text === 'string'
   const files = ownMedia(pick)
   const text = ownText ? (options.text as string) : draft.text
-  const shaped = type.rule.max_count > 0 && (type.rule.min_aspect > 0 || type.rule.max_aspect > 0)
+  const shaped = type.rule.max_count > 0 && (type.rule.min_aspect > 0 || type.rule.max_aspect > 0 || type.rule.alike)
   const mode = (options.mode as string) || accountMode || type.default_mode
   const fields = type.options.map((option) => (option.key === 'title' ? { ...option, help: option.help || 'Empty: the title above', required: option.required && !draft.title } : option))
   return (
@@ -525,7 +526,7 @@ function Preview({ pick, type, draft }: { pick: Pick; type: PostType; draft: Dra
   const text = (pick.options.text as string | undefined) ?? draft.text
   const title = (pick.options.title as string) || draft.title
   const hasTitle = type.options.some((option) => option.key === 'title')
-  const answers = isPoll(type) ? answersOf(pick.options).filter((answer) => answer.trim()) : []
+  const answers = type.options.some((option) => option.kind === 'answers') ? answersOf(pick.options).filter((answer) => answer.trim()) : []
   const frame = item && shape(type, item, (pick.options.fit as string) || 'auto', files[0])
   return (
     <section className="phone" aria-label="Preview">
@@ -551,6 +552,7 @@ function Preview({ pick, type, draft }: { pick: Pick; type: PostType; draft: Dra
           {draft.link && !holdsLink(text, draft.link) && <span style={{ display: 'block', color: 'var(--signal-text)' }}>{draft.link}</span>}
         </div>
       ) : !item && !answers.length && <div className="copy muted">Nothing to show yet.</div>}
+      {answers.length > 0 && String(pick.options.question ?? '') && <div className="copy" style={{ paddingTop: 12 }}><b>{String(pick.options.question)}</b></div>}
       {answers.length > 0 && <ul className="poll">{answers.map((answer, index) => <li key={index}>{answer}</li>)}</ul>}
     </section>
   )

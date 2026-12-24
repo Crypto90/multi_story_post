@@ -7,7 +7,7 @@ in one container, posts to 16 platforms by itself, and costs nothing: no subscri
 
 ![The planner of Castwerk](docs/images/planner.png)
 
-* **Stories, reels, Shorts, wide videos, carousels, threads, Pins, link posts.** Images and videos, wherever a platform takes them.
+* **Stories, reels, Shorts, wide videos, carousels, threads, polls, documents, Pins, link posts.** Images and videos, wherever a platform takes them.
 * **Calendar and queue.** Fixed times, posting slots per brand, repeats, drafts, drag and drop.
 * **Several accounts of every platform,** grouped into brands. Each account has its own separate browser, so they never mix.
 * **One file fits everywhere.** Castwerk crops, adds borders, converts and shrinks per platform, also photos (HEIC) and HDR videos of an iPhone. It removes GPS position and phone model.
@@ -24,19 +24,19 @@ in one container, posts to 16 platforms by itself, and costs nothing: no subscri
 
 | Platform | What | How | By default |
 |---|---|---|---|
-| Instagram | photo or video, carousel, reel, story with link and highlight | your browser session | automatic |
+| Instagram | photo or video, carousel, reel, story with link, poll and highlight | your browser session | automatic |
 | TikTok | video, photo carousel; story through a phone | TikTok Studio | automatic, story: you tap |
-| YouTube | wide video, Short, community post | YouTube Studio | automatic |
-| Facebook | post, reel, on your profile or Page | website | automatic |
-| Threads | post, thread | website | automatic |
+| YouTube | wide video, Short, community post, poll | YouTube Studio | automatic |
+| Facebook | post, reel, story, on your profile or Page | website | automatic |
+| Threads | post, thread, poll | website | automatic |
 | Pinterest | Pin | website | automatic |
-| X | post, thread | website | you press the button |
+| X | post, thread, poll | website | you press the button |
 | Reddit | text, link, images or video, with flair | website | you press the button |
-| Ko-fi | short update, image, blog post | website | you press the button |
-| LinkedIn | post, on your profile or company page | website | you press the button |
+| Ko-fi | short update, up to 8 images, blog post | website | you press the button |
+| LinkedIn | post, poll, document (PDF, or your pictures as its pages), on your profile or company page | website | you press the button |
 | Snapchat | public story, Spotlight | website | you press the button |
 | Twitch | story | phone app | you tap |
-| Discord, Telegram, Bluesky, Mastodon | messages, posts, threads | free official access | automatic |
+| Discord, Telegram, Bluesky, Mastodon | messages, posts, threads, polls (not on Bluesky) | free official access | automatic |
 
 **You press the button** means: at the planned time Castwerk opens the page, fills in everything and tells you. You look,
 press the button in the live window, done. You can switch every account to automatic and back.

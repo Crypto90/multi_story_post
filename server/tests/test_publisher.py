@@ -6,13 +6,15 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import pypdfium2 as pdfium
 import pytest
+from pdfs import PLAIN
 
 from castwerk import clock, publisher
 from castwerk import db as db_module
 from castwerk.db import Database
 from castwerk.events import Bus
-from castwerk.media import MediaRule, Pipeline
+from castwerk.media import MIMES, MediaRule, Pipeline, probe
 from castwerk.platforms import DRIVERS
 from castwerk.platforms.base import (
     Driver,
@@ -107,6 +109,7 @@ def station(config, monkeypatch):
         types=(
             PostType("post", "Post", MediaRule(max_count=3, max_width=320), max_text=500),
             PostType("hand", "By hand", MediaRule(), default_mode="assist"),
+            PostType("document", "Document", MediaRule(kinds=("image", "document"), max_count=5, alike=True, bind=True)),
         ),
     )
     monkeypatch.setitem(DRIVERS, "fake", Driver(platform, station.publish))
@@ -916,6 +919,27 @@ async def test_files_are_converted_before_the_post_is_due(station, samples):
     station.publisher._loop = None
     await station.tick(hours=2)
     assert station.calls[0].files[0].path == ready
+
+
+async def test_pictures_or_a_pdf_arrive_as_one_document(station, samples):
+    media = []
+    for name in ("square.png", "wide.jpg", "slides.pdf"):
+        content = PLAIN if name.endswith("pdf") else (samples / name).read_bytes()
+        (station.config.media_dir / name).write_bytes(content)
+        info = await probe(station.config.media_dir / name)
+        media.append(station.db.insert(
+            "media", name=name, file=name, kind=info["kind"], mime=MIMES[info["suffix"]], width=info["width"], height=info["height"], pages=info.get("pages", 0),
+            size=len(content), sha256=name, created_at="now",
+        ))
+    station.post(station.account(), media=media[:2], post_type="document")
+    station.post(station.account(), media=media[2:], post_type="document")
+    await station.tick()
+    sizes = []
+    for job in station.calls:
+        [file] = job.files
+        assert file.kind == "document" and file.path.suffix == ".pdf"
+        sizes.append([page.get_size() for page in pdfium.PdfDocument(file.path)])
+    assert sorted(sizes) == [[(300, 400), (400, 300)], [(600, 600), (600, 600)]]  # the PDF as it is, and pages like the first picture
 
 
 async def test_a_clip_for_now_does_not_wait_for_a_film_that_is_converted_early(station, monkeypatch):

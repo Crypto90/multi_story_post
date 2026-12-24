@@ -46,13 +46,38 @@ descriptions of Shorts are not clickable, and videos above 15 minutes need a cha
 app no longer offers them, this post type cannot work, for the original scripts just as little as for Castwerk.
 
 **Ko-fi.** There is no interface for posts, and the terms bar automatic use. Your income runs through this account, so
-leave it on “I press the button”.
+leave it on “I press the button”. An image post takes up to 8 pictures.
 
 **Discord.** 20 MB per file on a server without boosts. **Telegram.** 50 MB per file.
 
+## Polls
+
+You type the answers once, and every poll of a post uses them. The text is the question.
+
+| Platform | Answers | Open for | Files |
+|---|---|---|---|
+| Telegram | up to 12, 100 characters each | up to 30 days, or without an end | a picture or a video |
+| Discord | up to 10, 55 characters each | up to 32 days | none |
+| Mastodon | 4, 50 characters each, unless your server allows more | up to 1 week | only on servers with Mastodon 4.6 or newer |
+| X | 2 to 4, 25 characters each | up to 7 days | none |
+| Threads | 2 to 4, 25 characters each | 24 hours | none |
+| LinkedIn | 2 to 4, 30 characters each | 1 day to 2 weeks | none |
+| YouTube | 2 to 4, 65 characters each | without an end | none |
+| Instagram story | 2 to 4, as a sticker with a question of its own | as long as the story | the story itself |
+
+* **X** is replacing its editor. Where it shows the new one, Castwerk can only post polls of 1 day by itself. For another length choose
+  “I press the button” and set it by hand. A poll cannot be changed afterwards.
+* **YouTube.** According to its own help pages, posts and polls are currently not available in Germany. Whether that is still so is not
+  certain: a rehearsal shows if your channel has the editor.
+* **Instagram.** Look at your first story with a poll in the app. How the sticker looks is untested, and so are three or four answers. Together with a
+  link, the link sticker moves up.
+
 ## What is not there
 
-* Facebook stories, polls, Pinterest carousels, LinkedIn documents, several images in one Ko-fi image post.
+* **Pinterest carousels.** The page for new Pins makes a Pin of its own out of every picture. An older page may still offer
+  “Create carousel” to business accounts, but nobody has described what comes after that button, so there is nothing to build on yet.
+* **Polls on Reddit.** Reddit took them off its website in March 2025, and nothing says that they are back. They are only known to work in its app.
+* **Polls on Facebook.** Facebook normally offers none for posts on a profile or a Page. **Bluesky** has no polls yet, but is working on them.
 * Comments, messages and statistics. Castwerk only posts.
 * Kick, Patreon, WhatsApp channels and Steam: they offer no way to post, or only one with a high risk for the account.
 

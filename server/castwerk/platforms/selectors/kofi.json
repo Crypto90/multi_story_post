@@ -14,6 +14,7 @@
   "image_text": "#postImageDescription",
   "image_audience": ["select:has(option:has-text(\"Everyone\"))"],
   "image_send": ["#imageUploadSubmit", "#imageUploadSumbit"],
+  "post_address": "#postsContainerDiv .feeditem-unit .dropdown-share-list input",
   "article_title": "#blogPostTitle",
   "article_body": ".fr-element.fr-view",
   "article_cover": "input#featuredImage",

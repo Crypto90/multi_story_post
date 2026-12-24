@@ -12,6 +12,7 @@ import asyncio
 import html
 import re
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import suppress
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
@@ -21,7 +22,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 from ..media import MediaRule
 from ..web import Web, tab
 from ._page import length
-from .base import Driver, Job, NeedsLogin, Option, PageChanged, Platform, PostType, Rejected, Result, left_out
+from .base import Driver, DriverError, Job, NeedsLogin, Option, PageChanged, Platform, PostType, Rejected, Result, left_out
 
 HANDLE = re.compile(r"^(?:(?:https?://)?(?:www\.)?ko-fi\.com/)?@?([\w-]+)/?$", re.I)
 # A bracket belongs to the address only as a pair: “(see https://example.com)”, but …/wiki/Stream_(Begriff)
@@ -31,6 +32,10 @@ WAIT = 90  # seconds for the answer to a sent post
 FIREWALL = re.compile(r"getting a lot of traffic", re.I)  # the same words as in the selector
 LIMITS = {"update": 800, "image": 700, "article": 40_000}
 ALT = 500
+PICTURES = 8  # in one image post, from the help pages of Ko-fi
+UPLOAD, CREATE = re.compile(r"/api/media/gallery-item/upload", re.I), re.compile(r"/Gallery/AddGalleryItem", re.I)
+SEPARATE = """() => [...document.querySelectorAll('input[type=checkbox], input[type=radio]')].some(e =>
+  e.checked && e.checkVisibility() && /individual|separate/i.test((e.labels?.[0] || e.parentElement).innerText))"""
 AUDIENCES = (("everyone", "Everyone"), ("supporters", "Supporters"), ("members", "Members"))
 SET_ARTICLE = """html => {
   const editor = window.FroalaEditor?.INSTANCES?.[0];
@@ -84,14 +89,14 @@ PLATFORM = Platform(
         PostType(
             key="image",
             label="Image post",
-            # Ko-fi advertises up to 8 images, but how its dialog takes several is not documented yet.
-            rule=MediaRule(kinds=("image",), min_count=1, max_count=1, max_width=4096, image_mb=25),
+            rule=MediaRule(kinds=("image",), min_count=1, max_count=PICTURES, max_width=4096, image_mb=20),
             max_text=LIMITS["image"],
             alt_text="",
             options=(
                 Option("title", "Title", max_length=50),
                 Option("audience", "Who can see it", kind="select", default="everyone", choices=AUDIENCES),
             ),
+            note=f"Up to {PICTURES} images. People swipe through them.",
         ),
         PostType(
             key="article",
@@ -123,12 +128,12 @@ async def publish(job: Job) -> Result:
     page = f"https://ko-fi.com/{found[1]}"
     async with tab(job, page) as web:
         await web.click_if("cookies")
-        if job.post_type == "update":
-            await _update(web, job, text)
-        else:
-            await _image(web, job, title, text)
-    # Ko-fi gives these posts no address of their own, they only appear on this page.
-    return Result(f"{page}/posts")
+        if job.post_type == "image":
+            earlier = await _addresses(web)
+            warnings = await _image(web, job, title, text)
+            return Result(await _address_of(web, f"{page}/posts", title, earlier), warnings)
+        await _update(web, job, text)
+    return Result(f"{page}/posts")  # an update has no address of its own
 
 
 async def _update(web: Web, job: Job, text: str) -> None:
@@ -159,7 +164,7 @@ async def _add_picture(web: Web, path: Path) -> None:
         raise PageChanged("the picture did not arrive in the post")
 
 
-async def _image(web: Web, job: Job, title: str, text: str) -> None:
+async def _image(web: Web, job: Job, title: str, text: str) -> list[str]:
     if length(title) > 50:
         raise Rejected("the title is too long for a Ko-fi image post (limit 50)")
     await _own_page(web, "create_menu")
@@ -172,18 +177,85 @@ async def _image(web: Web, job: Job, title: str, text: str) -> None:
         chooser = await waiting.value
     except PlaywrightTimeout:
         raise PageChanged("Ko-fi did not ask for the picture") from None
+    if len(job.files) > 1 and not chooser.is_multiple():
+        raise PageChanged("Ko-fi takes only one picture here")
+    gallery = Gallery(web)  # the pictures go up before the button is pressed
     await chooser.set_files([file.path for file in job.files])
     await web.find("image_title", 60)
     await _fill(web, "image_title", title)
     await _fill(web, "image_text", text)
     if job.option("audience", "everyone") != "everyone":
         await _audience(web, dict(AUDIENCES)[job.option("audience")])
-    button = await web.enabled("image_send", job.patience)
+    await web.enabled("image_send", job.patience)
+    if len(job.files) > 1:
+        await _all_there(web, job, gallery)
+    button = await web.enabled("image_send", 30)
 
-    async def closed(answers: Answers) -> bool:
-        return answers.good and not await web.seen("image_title")
+    async def saved(_answers: Answers) -> bool:
+        return gallery.saved
 
-    await _send(web, job, f"{title} {text}", button.click, closed)
+    await _send(web, job, f"{title} {text}", button.click, saved)
+    if gallery.separate:
+        return ["Ko-fi was asked for one post per picture. Look at your page."]
+    if gallery.used not in (0, len(job.files)):  # 0: Ko-fi names them in another way now
+        return [f"Only {gallery.used} of {len(job.files)} pictures are in the post."]
+    return []
+
+
+class Gallery:
+    """What Ko-fi says about the pictures and about the post they belong to. A dialog that closes proves nothing, and
+    neither does the status 200: the answer to the post itself holds “success”."""
+
+    def __init__(self, web: Web) -> None:
+        self.started, self.there, self.used, self.saved, self.separate = False, 0, 0, False, False
+        web.page.on("request", self._sent)
+        web.page.on("response", self._read)
+
+    def _sent(self, request: Request) -> None:
+        self.started = self.started or bool(UPLOAD.search(request.url))
+        if CREATE.search(request.url):
+            body = request.post_data or ""
+            self.separate = bool(re.search(r'"UploadAsIndividualImages"\s*:\s*"?true', body, re.I))
+            found = re.search(r'"ImageUploadIds"\s*:\s*\[([^\]]*)\]', body, re.I)
+            self.used = len([number for number in found[1].split(",") if number.strip()]) if found else 0
+
+    async def _read(self, response: Response) -> None:
+        wanted = UPLOAD.search(response.url) or CREATE.search(response.url)
+        if not wanted or response.status >= 400:
+            return
+        with suppress(PlaywrightError):  # the page may be gone already
+            body = await response.text()
+            self.there += len(re.findall(r'"ExternalId"\s*:\s*(?:"[^"]|\d)', body)) if UPLOAD.search(response.url) else 0
+            self.saved = self.saved or bool(CREATE.search(response.url) and re.search(r'"success"\s*:\s*true', body, re.I))
+
+
+async def _all_there(web: Web, job: Job, gallery: Gallery) -> None:
+    """One post with all pictures, not without one of them and not one post for each."""
+    clock = asyncio.get_running_loop().time
+    end = clock() + (job.patience if gallery.started else 5)
+    while gallery.there < len(job.files) and clock() < end:
+        await web.page.wait_for_timeout(500)
+    if gallery.started and gallery.there != len(job.files):
+        raise DriverError(f"only {gallery.there} of {len(job.files)} pictures arrived at Ko-fi")
+    if await web.page.evaluate(SEPARATE):
+        raise PageChanged("Ko-fi would make a post of its own for each picture", hint="Nothing was posted. Switch off the option for individual images on Ko-fi.")
+
+
+async def _addresses(web: Web) -> list[tuple[str, str]]:
+    """The posts on the page: the address in the menu for sharing, and the text of the post."""
+    read = "all => all.map(e => [e.value, e.closest('.feeditem-unit')?.innerText || ''])"
+    return [(value, text) for value, text in await web.locate("post_address").evaluate_all(read) if re.search(r"ko-fi\.com/i/\w+$", value, re.I)]
+
+
+async def _address_of(web: Web, page: str, title: str, earlier: list[tuple[str, str]]) -> str:
+    """The address of the new post, or the page with all posts when it is not certain which one it is."""
+    with suppress(DriverError, PlaywrightError):  # the post is online, whatever happens here
+        await web.goto(page)
+        await web.find("post_address", 10, visible=False)
+        new = [value for value, text in await _addresses(web) if title and title in text and value not in dict(earlier)]
+        if len(new) == 1:
+            return new[0]
+    return page
 
 
 async def _article(job: Job, title: str, text: str) -> Result:
@@ -323,6 +395,10 @@ async def _send(
                 return
         except PlaywrightError:
             pass  # the page is just changing
+    await web.page.wait_for_timeout(1000)  # an answer that has just arrived is still being read
+    with suppress(PlaywrightError):
+        if await done(answers):
+            return
     raise RuntimeError("Ko-fi did not confirm the post")
 
 

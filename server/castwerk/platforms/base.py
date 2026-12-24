@@ -78,6 +78,7 @@ class Option:
     max_length: int = 0  # for answers: of each one
     min_items: int = 0
     max_items: int = 0
+    count: Callable[[str], int] | None = None  # how the site counts an answer, if not like the text of a post
 
     def public(self) -> dict:
         return {
@@ -87,9 +88,9 @@ class Option:
         }
 
 
-def answers_of(most: int, length: int, least: int = 2) -> Option:
+def answers_of(most: int, length: int, least: int = 2, count: Callable[[str], int] | None = None) -> Option:
     """The answers of a poll. They have the same name on every platform, so the editor asks for them only once per post."""
-    return Option("answers", "Answers", kind="answers", required=True, min_items=least, max_items=most, max_length=length)
+    return Option("answers", "Answers", kind="answers", required=True, min_items=least, max_items=most, max_length=length, count=count)
 
 
 def answers(options: dict) -> list[str]:

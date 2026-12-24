@@ -268,6 +268,8 @@ async def publish(job: Job) -> Result:
                 if isinstance(error, DriverError) and not isinstance(error, Rejected):
                     job.uncommit()  # a clear answer, or no connection: this message does not exist
                 raise
+            if method == "sendPoll" and not message.get("poll"):
+                warnings.append("The message is online, but Telegram does not mention the poll.")
             first = first or message
     return Result(_link(first), warnings)
 

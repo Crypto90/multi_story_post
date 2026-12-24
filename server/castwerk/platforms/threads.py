@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import re
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Request
 
 from ..media import MediaRule
 from ..web import Web, tab
 from ._meta import Answers, close_popups, confirmed, created_media, signed_in, typed
 from ._page import length
-from .base import Driver, DriverError, Job, Option, PageChanged, Platform, PostType, Rejected, Result, left_out
-from .x import split_thread
+from .base import Driver, DriverError, Job, Option, PageChanged, Platform, PostType, Rejected, Result, answers_of, left_out
+from .x import ANSWER, ANSWERS, poll_arrived, poll_of, problems, read_poll, split_thread
 
 HOME = "https://www.threads.com/"
+CREATE = "/api/v1/media/configure"
 LIMIT = 500
 ATTACH_SECONDS = 90
 WAIT = 180  # seconds for the answer to a sent part, files get more
@@ -51,6 +54,7 @@ PLATFORM = Platform(
     min_gap_minutes=15,
     text_length=longest_part,
     measure=measure,
+    problems=problems,
     types=(
         PostType(
             key="post",
@@ -61,6 +65,16 @@ PLATFORM = Platform(
             options=(Option("topic", "Topic", max_length=50, help="One topic, written exactly as Threads suggests it."),),
             note="A line with only --- starts the next part of a thread. The media goes to the first part.",
         ),
+        PostType(
+            key="poll",
+            label="Poll",
+            rule=MediaRule(max_count=0),
+            max_text=LIMIT,
+            needs_text=True,
+            alt_text="",
+            options=(answers_of(ANSWERS, ANSWER),),
+            note="The text is the question. A poll on Threads always runs for 24 hours.",
+        ),
     ),
 )
 
@@ -69,6 +83,7 @@ async def publish(job: Job) -> Result:
     parts = final_parts(job.text, job.link)
     if measure(job.post_type, job.text, job.link, job.options) > LIMIT:
         raise Rejected(f"a part of the text, with the link, is too long for Threads (limit {LIMIT})")
+    poll = poll_of(job) if job.post_type == "poll" else []
     # The documented address needs a text. It damages emoji, so the text is typed again below. A link shows a preview with
     # a picture, which looks like a file that arrived. So the files come first, and until then the text is only a dot.
     start = "." if job.files else parts[0]
@@ -80,14 +95,20 @@ async def publish(job: Job) -> Result:
         if job.files:
             await _attach(web, job)
         await web.fill("text", parts[0], n="0")
+        written, _ = await read_poll(web) if poll else ("", [])
+        if poll:
+            await _add_poll(web, poll)
         warnings = []
-        if job.option("topic") and not await _topic(web, str(job.option("topic")).strip().lstrip("#")):
+        if not poll and job.option("topic") and not await _topic(web, str(job.option("topic")).strip().lstrip("#")):
             warnings.append("The topic could not be set.")
         for number, part in enumerate(parts[1:], start=1):
             await web.click("add_part")
             await web.fill("text", part, n=str(number))
         button = await web.enabled("send", job.patience, "upload_error" if job.files else "")
-        answers = await Answers(web, lambda request: "/api/v1/media/configure" in request.url).start()
+        if poll:
+            await poll_arrived(web, written, poll)
+        asked: list[str] = []
+        answers = await Answers(web, lambda request: _creates(request, asked)).start()
         job.commit(warnings)
         await button.click()
         video = any(file.kind == "video" for file in job.files)
@@ -96,7 +117,40 @@ async def publish(job: Job) -> Result:
             warnings += await _rest(web, answers, len(parts))
         if any(file.alt for file in job.files):
             warnings.append("Image descriptions are not supported on Threads yet.")
+        if poll and not _has_poll(first, asked, poll):
+            warnings.append("The post is online, but Threads did not confirm that the poll is in it. Have a look.")
         return Result(_address(first), warnings)
+
+
+def _creates(request: Request, asked: list[str]) -> bool:
+    """Is this the request that creates the post? What it holds is kept, because it tells whether the poll went along."""
+    if CREATE not in request.url:
+        return False
+    asked.append(request.post_data or "")
+    return True
+
+
+async def _add_poll(web: Web, given: list[str]) -> None:
+    """Three fields appear, the last one for another answer. As soon as it holds text, a fourth one follows."""
+    if not await web.seen("poll_button", 10):
+        await web.click_if("poll_menu")  # some accounts are said to have the button in there
+    await web.click("poll_button", 10)
+    for number, answer in enumerate(given, start=1):
+        await (await web.find("poll_choice", 10, n=str(number))).fill(answer)
+
+
+def _has_poll(media: dict, asked: list[str], given: list[str]) -> bool:
+    """Threads repeats the poll in its answer. If it does not, the request tells whether the poll went along."""
+    if shown := _answers_in(media.get("caption_add_on")):
+        return shown == given
+    return any(_answers_in(parse_qs(body).get("caption_add_on", [""])[0]) == given for body in asked)
+
+
+def _answers_in(added: dict | str | None) -> list[str]:
+    try:
+        return [answer["text"] for answer in (json.loads(added) if isinstance(added, str) else added)["poll"]["tallies"]]
+    except (KeyError, TypeError, ValueError):
+        return []
 
 
 def _judge(status: int, body: dict) -> dict | None:

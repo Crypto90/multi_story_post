@@ -1,3 +1,6 @@
+import json
+from urllib.parse import parse_qs
+
 import pytest
 from meta_site import Site, check
 
@@ -190,3 +193,113 @@ async def test_an_upload_that_breaks_off_after_the_click(make_job, samples, monk
     browsers = site(scene="broken")
     with pytest.raises(RuntimeError, match="Something went wrong"):
         await publish(make_job("threads", "post", "Hallo", [samples / "wide.jpg"], browsers=browsers))
+
+
+# ---------------------------------------------------------------- polls
+
+
+def with_poll(*given):
+    status, body = online("A")
+    return status, {**body, "media": {**body["media"], "caption_add_on": {"poll": {"question": "?", "tallies": [{"text": text, "count": 0} for text in given]}}}}
+
+
+def sent_poll(browsers) -> tuple[str, list[str]]:
+    ((_, data),) = browsers.posted
+    form = parse_qs(data)
+    return form["caption"][0], [tally["text"] for tally in json.loads(form["caption_add_on"][0])["poll"]["tallies"]]
+
+
+@pytest.fixture
+def hurry(monkeypatch):
+    find = threads.Web.find
+    monkeypatch.setattr(threads.Web, "find", lambda self, name, seconds=20, **more: find(self, name, min(seconds, 2), **more))
+    seen = threads.Web.seen
+    monkeypatch.setattr(threads.Web, "seen", lambda self, name, seconds=0, **more: seen(self, name, min(seconds, 2), **more))
+
+
+@pytest.mark.parametrize("given", [["Yes", "No"], ["Yes", "No 🎉", "Maybe"], ["a", "b", "c", "x" * 25]])
+async def test_poll(make_job, given):
+    browsers = site(with_poll(*given))
+    job = make_job("threads", "poll", "Stream on Friday? 🎮", browsers=browsers, link="https://twitch.tv/me", options={"answers": given})
+    result = await publish(job)
+    assert result.url == "https://www.threads.com/@ich/post/A" and not result.warnings and job.state["committed"] == 1
+    text, answers = sent_poll(browsers)
+    assert text.split() == ["Stream", "on", "Friday?", "🎮", "https://twitch.tv/me"] and answers == given
+
+
+@pytest.mark.parametrize("scene", ["german", "in-menu", "closed", "preview"])
+async def test_other_ways_to_a_poll(make_job, hurry, scene):
+    """The fields are found without their words, and the button may hide in a menu."""
+    browsers = site(scene=scene)
+    result = await publish(make_job("threads", "poll", "Friday?", browsers=browsers, link="https://twitch.tv/me", options={"answers": ["Ja", "Nein", "Weiß nicht"]}))
+    assert result.url and not result.warnings  # the answer does not repeat the poll here, but the request had it
+    assert sent_poll(browsers)[1] == ["Ja", "Nein", "Weiß nicht"]
+
+
+@pytest.mark.parametrize(
+    ("scene", "words"),
+    [
+        ("no-poll", "could not find “poll button”"), ("only-three", "could not find “poll choice”"), ("forgets-text", "the text changed"),
+        ("forgets-answer", "did not take the answers"),
+    ],
+)
+async def test_never_without_a_part_of_the_poll(make_job, hurry, scene, words):
+    browsers = site(scene=scene)
+    job = make_job("threads", "poll", "Friday?", browsers=browsers, options={"answers": ["a", "b", "c", "d"]})
+    with pytest.raises(PageChanged, match=words):
+        await publish(job)
+    assert not browsers.posted and job.state["committed"] == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "options", "media", "words"),
+    [
+        ("Friday?", {"answers": ["a"]}, [], "at least 2 answers"),
+        ("Friday?", {"answers": ["a", "b", "c", "d", "e"]}, [], "at most 4 answers"),
+        ("Friday?", {"answers": ["a", "🎉" * 13]}, [], "1 characters too long (limit 25)"),
+        ("Friday?\n---\nOr later?", {"answers": ["a", "b"]}, [], "a single post here"),
+        ("", {"answers": ["a", "b"]}, [], "needs a text"),
+        ("x" * 501, {"answers": ["a", "b"]}, [], "too long"),
+        ("Friday?", {"answers": ["a", "b"]}, [1], "takes no media"),
+    ],
+)
+async def test_the_editor_and_the_driver_refuse_the_same_polls(make_job, samples, text, options, media, words):
+    assert words in " / ".join(check("threads", "poll", options, media=media, text=text)["errors"])
+    browsers = site()
+    job = make_job("threads", "poll", text, [samples / "wide.jpg"] if media else [], browsers=browsers, options=options)
+    with pytest.raises(Rejected):
+        await publish(job)
+    assert not browsers.requests and job.state["committed"] == 0
+
+
+def test_a_poll_that_fits():
+    assert check("threads", "poll", {"answers": ["x" * 25, "🎉" * 12, "c", "d"]}, text="x" * 480, link="https://example.com")["errors"] == []
+
+
+@pytest.mark.parametrize("mode", ["assist", "rehearse"])
+async def test_a_poll_is_never_sent_by_itself(make_job, mode):
+    browsers = site()
+    job = make_job("threads", "poll", "Friday?", mode=mode, browsers=browsers, options={"answers": ["a", "b"]})
+    with pytest.raises(StopBeforeSending) as stop:
+        await publish(job)
+    assert stop.value.shot and not browsers.posted and job.state["committed"] == 0
+    assert bool(browsers.left_open) == (mode == "assist")
+
+
+@pytest.mark.parametrize(
+    ("scene", "reply"),
+    [("drops-poll", online("A")), ("", with_poll("a", "c")), ("drops-poll", (200, {"media": {"code": "A", "user": {"username": "ich"}, "caption_add_on": []}}))],
+)
+async def test_a_post_that_lost_its_poll(make_job, scene, reply):
+    """The post is online, so this is a warning and no failure."""
+    result = await publish(make_job("threads", "poll", "Friday?", browsers=site(reply, scene=scene), options={"answers": ["a", "b"]}))
+    assert result.url and len(result.warnings) == 1 and "poll" in result.warnings[0]
+
+
+@pytest.mark.parametrize(("reply", "error", "text"), [(REFUSED, Rejected, "Too many posts"), ((500, {}), RuntimeError, "500")])
+async def test_a_poll_that_threads_refuses(make_job, monkeypatch, reply, error, text):
+    monkeypatch.setattr(_meta, "QUIET", 1)
+    job = make_job("threads", "poll", "Friday?", browsers=site(reply), options={"answers": ["a", "b"]})
+    with pytest.raises(error, match=text):
+        await publish(job)
+    assert job.state["committed"] == 1

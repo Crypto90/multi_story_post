@@ -148,7 +148,7 @@ function Answers({ id, option, values, onChange }: { id: string; option: Option;
         </div>
       ))}
       {more && <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={add}>Add an answer</button>}
-      <span className="help">Up to {option.max_items}, each with up to {option.max_length} characters. The same for all polls of this post.</span>
+      <span className="help">Up to {option.max_items}, each with up to {option.max_length} characters.{option.required && ' The same for all polls of this post.'}</span>
     </div>
   )
 }

@@ -3,9 +3,10 @@
   "soft_breaks": false,
   "text": [
     "[role=dialog] [data-testid=\"tweetTextarea_{n}\"]",
-    "[role=dialog] :nth-match(textarea[aria-label*=\"happening\" i], {position})",
-    "[role=dialog] :nth-match([role=textbox][contenteditable=true]:not([data-testid]), {position})"
+    ":nth-match([role=dialog] textarea:not([data-testid]):visible, {position})",
+    ":nth-match([role=dialog] [role=textbox][contenteditable=true]:not([data-testid]), {position})"
   ],
+  "compose": "a[href=\"/compose/post\"]",
   "file": [
     "[role=dialog] input[data-testid=fileInput]",
     "[role=dialog] input[type=file]:not([data-testid])"
@@ -21,6 +22,39 @@
   "alt_button": "[role=dialog] :is([data-testid=altTextWrapper], [data-testid=altTextButton], [data-testid=altTextLabel])",
   "alt_input": "[data-testid=altTextInput]",
   "alt_save": "[data-testid=endEditingButton]",
+  "poll_button": [
+    "[role=dialog] [data-testid=createPollButton]",
+    "[role=dialog] button:not([data-testid]):has(svg[data-icon=\"icon-poll\"])",
+    "[role=dialog] >> role=button[name=/^(Add poll|Umfrage hinzufügen)$/i]"
+  ],
+  "poll_choice": [
+    "[role=dialog] input[name=\"Choice{n}\"]",
+    "[role=dialog] >> role=textbox[name=/^Choice {n}\\b/i]",
+    ":nth-match([role=dialog]:not(:has(input:is([name=Choice1], [placeholder^=\"Choice 1\"], [aria-label^=\"Choice 1\"]))) input:is([type=text], :not([type])):visible, {n})"
+  ],
+  "poll_add": [
+    "[role=dialog] [data-testid=addPollChoice]",
+    "[role=dialog] >> role=button[name=/^Add (a )?choice$/i]"
+  ],
+  "poll_days": [
+    "[role=dialog] select[data-testid=selectPollDays]",
+    "[role=dialog] >> role=combobox[name=/^Days$/i]",
+    "[role=dialog] select:has(option[value=\"7\"]):not(:has(option[value=\"8\"]))"
+  ],
+  "poll_hours": [
+    "[role=dialog] select[data-testid=selectPollHours]",
+    "[role=dialog] >> role=combobox[name=/^Hours$/i]",
+    "[role=dialog] select:has(option[value=\"23\"]):not(:has(option[value=\"24\"]))"
+  ],
+  "poll_minutes": [
+    "[role=dialog] select[data-testid=selectPollMinutes]",
+    "[role=dialog] >> role=combobox[name=/^Minutes$/i]",
+    "[role=dialog] select:has(option[value=\"59\"])"
+  ],
+  "poll_end": [
+    "[role=dialog] >> role=button[name=/^Ends in \\d/i]",
+    "[role=dialog] button:text-matches(\"\\\\d ?h\\\\b\")"
+  ],
   "send": [
     "[role=dialog] [data-testid=tweetButton]",
     "[role=dialog] button:not([data-testid]):text-is(\"Post\")",
