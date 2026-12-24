@@ -269,7 +269,7 @@ async def test_a_name_that_only_looks_like_the_other(story, name, other):
 
 
 async def test_story_of_a_page_with_an_unusual_name_or_layout(story):
-    for scene, name in (("", "🎮 🔥"), ("wrapped", "My Page")):
+    for scene, name in (("", "🎮 🔥"), ("wrapped", "My Page"), ("", "Col·legi de Metges"), ("", "Café Müller | Berlin")):
         job, browsers = story(scene, cookies=[("i_user", "55"), ("name", quote(name)), ("other", quote(name))], options={"page": MYPAGE})
         assert (await publish(job)).url and len(browsers.stories()) == 1
 

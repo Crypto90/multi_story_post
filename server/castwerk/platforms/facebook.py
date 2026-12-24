@@ -301,7 +301,8 @@ async def _check_author(web: Web, acting: str, name: str) -> None:
     """The page for stories may act as somebody else than the one before. A mistake here would show the story of a Page to private friends."""
     wrong = await _acting_page(web) != acting
     if name:
-        shown = [part for text in await web.locate("story_form").all_inner_texts() for part in re.split(r"[\n·•|]", text) if part.strip()]
+        lines = [line for text in await web.locate("story_form").all_inner_texts() for line in text.split("\n") if line.strip()]
+        shown = lines + [part for line in lines for part in re.split(r"[·•|]", line)]  # these may also belong to the name, such as “Col·legi”
         if not shown:
             raise PageChanged("could not see who this story would belong to", hint=f"Nothing was posted. {SWITCH}")
         wrong = wrong or not any(_same_name(part, name) for part in shown)

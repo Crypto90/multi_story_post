@@ -259,14 +259,56 @@ async def test_never_writes_into_a_private_conversation(post, quick, mode):
     assert not any("/private" in line for line in post.browsers.requests)
 
 
-async def test_a_composer_that_is_no_window(post, quick):
+async def test_a_composer_that_is_no_window(post, pdf, quick):
     _, body = await post("Hallo\nWelt", pages=NEW, cookies="plain=1", link=LINK)
     assert body["body"] == ["Hallo", "Welt", "", LINK]
+    with pytest.raises(PageChanged, match="no button for documents"):  # nobody has described where it is there
+        await post("Hallo", [pdf], pages=NEW, cookies="plain=1 comment=1", kind="document", title="Folien")
+    assert not sent(post.browsers)
 
 
-@pytest.mark.parametrize("said", ["tall.jpg was skipped. Images must be at least 200 pixels wide.", "tall.jpg ist leider nichts geworden"])
+@pytest.mark.parametrize(("cookies", "more"), [
+    ("gap=2500", {}), ("plain=1", {}), ("start=feed", {}), ("wait=3000", {"company": "my-firm"}), ("wait=3000", {"company": "my-firm", "mode": "rehearse"}),
+])
+async def test_never_writes_a_comment(post, samples, monkeypatch, cookies, more):
+    """The composer opens late, or is gone for a moment, and the only text field on the page belongs to somebody else's post."""
+    monkeypatch.setattr(linkedin, "OPEN", 2)
+    with suppress(StopBeforeSending):
+        _, body = await post("Mein Text\nZwei", [samples / "wide.jpg"], pages=NEW, cookies=f"comment=1 {cookies}", **more)
+        assert body["body"] == ["Mein Text", "Zwei"] and body["files"] == ["wide.jpg"]
+    assert not any("/comment" in line for line in post.browsers.requests)
+
+
+async def test_a_composer_that_nobody_can_tell_from_a_comment(post, quick):
+    with pytest.raises(PageChanged, match="text"):
+        await post("Hallo", pages=NEW, cookies="comment=1 plain=1 bare=1")
+    assert not any("/comment" in line for line in post.browsers.requests)
+
+
+async def test_a_text_that_disappears_again(post, quick):
+    with pytest.raises(PageChanged, match="not in the composer any more"):
+        await post("Hallo Ende", pages=NEW, cookies="empties=1", link=LINK)
+    assert not sent(post.browsers) and not post.job.state["committed"]
+
+
+@pytest.mark.parametrize("said", ["Preparing slides.pdf", "Subiendo slides.pdf"])
+async def test_unknown_words_do_not_stop_a_document_that_arrives(post, pdf, quick, said):
+    _, body = await post("Hallo", [pdf], pages=NEW, kind="document", title="Folien", cookies=f"goeson=1 alert={quote(said)}")
+    assert body["slides"]["pages"] == 2
+
+
+async def test_advice_does_not_stop_a_picture(post, samples, quick):
+    for files, said in ((["wide.jpg"], "Tip: people like bright images."), (["wide.jpg", "tall.jpg"], "Add alternative text for everyone.")):
+        _, body = await post("Hallo", [samples / name for name in files], pages=NEW, cookies=f"notice={quote(said)}")
+        assert body["files"] == files
+
+
+@pytest.mark.parametrize("said", [
+    "tall.jpg was skipped. Images must be at least 200 pixels wide.", "tall.jpg ist leider nichts geworden", "tall.jpg: upload unsuccessful",
+    "Only 1 of 2 images was uploaded.", "tall.jpg wurde beim Hochladen verworfen",
+])
 async def test_never_goes_on_without_a_picture_whatever_linkedin_says(post, samples, quick, said):
-    with pytest.raises(DriverError, match="tall.jpg"):
+    with pytest.raises(DriverError, match="tall.jpg|1 of 2"):
         await post("Zwei", [samples / "wide.jpg", samples / "tall.jpg"], pages=NEW, cookies=f"skips={quote(said)}")
     assert not sent(post.browsers) and not post.job.state["committed"]
 

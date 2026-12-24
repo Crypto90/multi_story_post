@@ -5,7 +5,7 @@
   "text": [
     ":is(dialog[open], [role=dialog]) :is(.tiptap.ProseMirror[role=\"textbox\"], .ql-editor[contenteditable=\"true\"]):not([class*=\"msg-\"], [class*=\"msg-\"] *)",
     "dialog[open] :is(.ProseMirror, [role=textbox])[contenteditable=\"true\"]:not([class*=\"msg-\"], [class*=\"msg-\"] *)",
-    "body:not(:has(:is(dialog[open], [role=dialog]):visible)) :is(.tiptap.ProseMirror[role=\"textbox\"], .ql-editor[contenteditable=\"true\"]):not([class*=\"comment\" i] *, [class*=\"msg-\"] *)"
+    "xpath=//button[@data-view-name='share-post' or contains(@class, 'share-actions__primary-action')][not(ancestor::dialog or ancestor::*[@role='dialog'])]/ancestor::*[.//*[@contenteditable='true' and (@role='textbox' or contains(@class, 'ql-editor'))]][1][not(self::body or descendant-or-self::main)]//*[@contenteditable='true' and (@role='textbox' or contains(@class, 'ql-editor'))]"
   ],
   "start_post": [
     "button:has-text(\"Start a post\")",

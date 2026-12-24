@@ -69,8 +69,12 @@ PROBLEM = re.compile(
 # “My slides • 6 pages”, or “6 pages” in a line of its own. Any word will do, only the English one is known.
 COUNT = re.compile(r"(?:^|[•·|])\s*(\d+)\s*[^\W\d_]+\s*$", re.M)
 BEHIND = re.compile(r"\s*[•·|]?\s*(\d+)\s*[^\W\d_]+\s*")  # the same directly behind the title
-# What LinkedIn says while it works on a file. Every other message about files stops the post.
-WORKING = re.compile(r"upload|process|loading|hochgeladen|hochladen|verarbeit|geladen", re.I)
+# What LinkedIn says while it works on a file, or as advice.
+WORKING = re.compile(r"upload|process|loading|prepar|hochgeladen|hochladen|verarbeit|geladen|vorbereit|alt(ernative|ernativ)?[ -]?text", re.I)
+LOST = re.compile(r"unsuccessful|\bonly \d+ (of|out of) \d|\bnur \d+ von \d|verworfen|skipped|übersprungen", re.I)  # also next to such words
+# From the text field to everything that belongs to the same post: its window, or without one the part of the page with its button.
+COMPOSER = """xpath=(ancestor::*[self::dialog or @role='dialog'][1]
+  | ancestor::*[.//button[@data-view-name='share-post' or contains(@class, 'share-actions__primary-action')]][1])[1]"""
 # Each link with its own words, those of the message or window it stands in, and whether that is a message.
 AROUND_LINK = """all => all.map(e => {
     let message = null;  // the parts of a message have classes with “toast” too, so take the whole, but not the list of all messages
@@ -266,6 +270,8 @@ async def publish(job: Job) -> Result:
         await _audience(web, job, warnings, company)
         button = await web.enabled("send", job.patience)
         before = await _shown(web)
+        if text and _bare(await web.locate("text").filter(visible=True).first.inner_text()) != _bare(text):
+            raise PageChanged("the text is not in the composer any more", hint="Nothing was posted. Open the account and look at the composer.")
         job.commit(warnings)
         await button.evaluate("e => e.click()")
         url = await _posted(web, before, max(WAIT, job.patience) if video else WAIT + _transfer(job))
@@ -364,13 +370,14 @@ async def _taken(web: Web, following: Locator, seconds: float) -> bool:
         if await following.count():
             return True
         await web.page.wait_for_timeout(400)
+    await _stop_if_refused(web, unknown=True)  # its words are the best explanation
     return False
 
 
-async def _stop_if_refused(web: Web) -> None:
-    """LinkedIn goes on without a file that it does not take, and the words for that are not known."""
+async def _stop_if_refused(web: Web, unknown: bool = False) -> None:
+    """Stop at what LinkedIn says about a file that it does not take. With ``unknown`` also at words that nobody has seen yet."""
     await web.stop_if_a_file_failed("upload_error")
-    if said := " ".join(text for text in await messages(web, "upload_error") if text and not WORKING.search(text)):
+    if said := " ".join(text for text in await messages(web, "upload_error") if LOST.search(text) or unknown and not WORKING.search(text)):
         raise (Rejected if BAD_FILE.search(said) else DriverError)(f"LinkedIn says about the file: {said}")
 
 
@@ -380,8 +387,7 @@ def _window(web: Web) -> Locator:
 
 
 def _composer(web: Web) -> Locator:
-    """The window with the text of the post, or the whole page where the composer has no window."""
-    return web.locate("text").filter(visible=True).first.locator("xpath=ancestor::*[self::dialog or @role='dialog' or self::body][1]")
+    return web.locate("text").filter(visible=True).first.locator(COMPOSER)
 
 
 async def _attach(web: Web, job: Job, warnings: list[str], describe: bool = True) -> bool:
@@ -390,7 +396,8 @@ async def _attach(web: Web, job: Job, warnings: list[str], describe: bool = True
     await _hand_over(web, "add_media", "file", [file.path for file in job.files])
     await _taken(web, web.locate("media_next").filter(visible=True), 300)
     await web.enabled("media_next", job.patience, "upload_error")
-    await _stop_if_refused(web)
+    # One file is there now, or this button would not work. Of several ones, LinkedIn may have left one out.
+    await _stop_if_refused(web, unknown=len(job.files) > 1)
     alts = [file.alt for file in job.files if file.alt and file.kind == "image"]
     if describe and alts and len(job.files) == 1:
         if not await _describe(web, alts[0], warnings):
@@ -599,9 +606,11 @@ async def _describe(web: Web, alt: str, warnings: list[str]) -> bool:
 
 async def _write(web: Web, text: str) -> None:
     """LinkedIn has two editors. Both keep empty lines only when they are typed with the Enter key."""
-    editor = await web.find("text", 40)
+    editor = await (await web.find("text", 40)).element_handle()  # the same one until the end, whatever else appears on the page
     await editor.evaluate("e => e.focus()")
     await web.page.wait_for_timeout(300)
+    if not await editor.evaluate("e => e.isConnected && e.contains(document.activeElement)"):  # the keys would go somewhere else
+        raise PageChanged("the text field of LinkedIn does not take the cursor", hint="Nothing was posted. Something may cover the composer.")
     await web.page.keyboard.press("ControlOrMeta+a")
     await web.page.keyboard.press("Delete")
     for number, line in enumerate(text.split("\n")):
@@ -610,8 +619,12 @@ async def _write(web: Web, text: str) -> None:
         if line:
             await web.page.keyboard.insert_text(line)
     await web.page.wait_for_timeout(500)
-    if "".join((await editor.inner_text()).split()) != "".join(text.split()):
+    if _bare(await editor.inner_text()) != _bare(text):
         raise PageChanged("the text did not arrive in the editor")
+
+
+def _bare(text: str) -> str:
+    return "".join(text.split())
 
 
 async def _press(web: Web, name: str, seconds: float = 20) -> None:

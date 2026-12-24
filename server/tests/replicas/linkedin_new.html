@@ -14,6 +14,10 @@ const t = name => scene.lang ? 'x'.repeat(name.length) : name, view = name => sc
 const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
 const later = (act, ms = 300) => setTimeout(act, ms);
 document.execCommand('defaultParagraphSeparator', false, 'p');
+if (scene.comment) {  // the field for a comment below somebody else's post. In the new layout no class tells what it is
+  $('main').insertAdjacentHTML('beforeend', '<div class="x1a2b"><div class="tiptap ProseMirror" id="comment" role="textbox" contenteditable="true"></div><button><span>Post</span></button></div>');
+  $('#comment').oninput = () => fetch('/comment');
+}
 if (scene.busyfeed) {  // a comment that somebody began to write, and the window for private messages
   $('main').insertAdjacentHTML('beforeend', '<div class="tiptap ProseMirror" role="textbox" contenteditable="true"></div>');
   $('#chat').innerHTML = `<div role="dialog"><h2>Messaging</h2><input type="text" placeholder="Search messages"></div>
@@ -45,6 +49,7 @@ function composer() {
   if (!scene.nothing) { inert($('#poll'), editPoll); inert($('#document'), editDocument); }
   inert($('#send'), publish);
   editor.oninput = refresh;
+  if (scene.empties) editor.addEventListener('input', () => { if (editor.innerText.includes('Ende')) later(() => { editor.innerHTML = '<p>Hallo</p>'; }, 800); });
   refresh();
 }
 function pick(accept, multiple, act) {
@@ -72,7 +77,8 @@ function editMedia() {
   panel('Editor', `<button id="alt"><span>${t('Alternative text')}</span></button><span id="panel"></span>`, `<button id="next" disabled><span>${t('Next')}</span></button>`);
   if (scene.skips) { files = files.slice(0, 1); $('#panel').insertAdjacentHTML('afterend', `<p role="alert">${decodeURIComponent(scene.skips)}</p>`); }
   later(() => { $('#next').disabled = false; });
-  inert($('#next'), composer);
+  if (scene.notice) $('#panel').insertAdjacentHTML('afterend', `<p role="alert">${decodeURIComponent(scene.notice)}</p>`);
+  inert($('#next'), () => { if (!scene.gap) return composer(); app.innerHTML = ''; later(composer, +scene.gap); });
   inert($('#alt'), () => {
     $('#panel').innerHTML = `<textarea></textarea><button><span>${t('Add')}</span></button>`;
     inert($('#panel button'), () => { alt = $('#panel textarea').value; $('#panel').innerHTML = ''; });
@@ -146,6 +152,6 @@ function publish() {
   if (scene.window !== '0') app.innerHTML = '<dialog open><h2>Your post was successful</h2><a href="/feed/update/urn:li:share:77/?utm=x">View post</a></dialog>';
   if (scene.toast !== '0') toast('Post successful. <a href="/feed/update/urn:li:activity:78/?utm=x">View post</a>');
 }
-if (!scene.start || path === '/sharing/compose' && scene.start === 'compose') later(composer, 600);
+if (!scene.start || path === '/sharing/compose' && scene.start === 'compose') later(composer, +(scene.wait || 600));
 else if (path === '/sharing/compose') { app.innerHTML = '<div><p>Start a post</p></div>'; inert(app.firstChild, composer); }
 </script>

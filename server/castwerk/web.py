@@ -32,8 +32,7 @@ HUMAN_CHECK = re.compile(
 # What a site says about a file that did not arrive. “Your video hasn't finished uploading yet” or “This post can't be boosted” is none of it.
 FILE_FAILED = re.compile(
     r"\b(could ?n.t|could not|can.t|can ?not|failed to|unable to|did ?n.t|did not) (be )?(upload|process|add|read|open|load|import)|"
-    r"\bfail(ed|ure)\b|not (support|allowed)|at least|\b(skipped|removed|damaged|corrupt)|mindestens|beschädigt|übersprungen|"
-    r"n.t support|unsupported|too (long|short|large|big|small)\b|exceed|went wrong|try again|upload error|"
+    r"\bfail(ed|ure)\b|not support|n.t support|unsupported|too (long|short|large|big|small)\b|exceed|went wrong|try again|upload error|"
     r"(?<!noch )nicht (hochgeladen|hochladen|verarbeitet|verarbeiten|hinzugefügt|geladen|gelesen|geöffnet|unterstützt)|"
     r"fehler beim|fehlgeschlagen|schiefgelaufen|abgebrochen|erneut|zu (lang|kurz|groß|klein)\b",
     re.I,

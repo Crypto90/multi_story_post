@@ -30,6 +30,13 @@ and `max_alt` of a post type tell which files take a description and how long it
 driver, so that both always agree. `left_out(text, link)` from `base.py` returns the link if the text does not hold it.
 Use `length` from `_page.py` as `text_length` where the site counts like JavaScript, which is almost everywhere.
 
+**Polls.** Call the post type `poll` and give it the option `answers_of(most, length)` from `base.py`. The text of the post is
+the question, `answers(job.options)` returns the answers as a list, and the editor asks for them only once per post.
+
+**Files.** `MediaRule` says what a post type takes, and the files in `job.files` already have that shape. `alike=True` gives all
+of them the shape of the first one, `kinds=("image", "document")` also takes a PDF, and with `bind=True` several pictures
+arrive as one PDF. `slack=0` refuses a video that is only a little too long, for sites that cut the rest off without a word.
+
 ## Errors
 
 | Raise | When | What happens |
@@ -52,6 +59,10 @@ Wait for uploads as long as `job.patience`, which grows with the size of the fil
 sites go on without it, so name the messages about files as the third argument: `enabled("send", job.patience,
 "upload_error")` then stops the post. Add files before a link is typed if the preview of the link could pass for a file.
 `fill` stops when the editor cuts the text off or still holds something else.
+
+Type only into the composer. Other fields on the page look the same: a comment in the feed, or an open private conversation,
+where Enter sends the text. Start the selector for the text at the window of the composer. Read back what can get lost: the
+answers of a poll, the pages of a document, the name of the Page that posts. Say in a comment when a selector is a guess.
 
 Do not hide the automation and do not solve captchas. Raise `NeedsHuman`.
 
