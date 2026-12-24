@@ -1,0 +1,131 @@
+<!doctype html><title>Share | LinkedIn</title>
+<!-- The composer that LinkedIn began to move accounts to in 2026: native dialogs without a role, links as buttons,
+     words in an inner element. The cookie bare=1 stands for the accounts without any data-view-name. -->
+<style>dialog{border:1px solid;padding:9px;top:9px} .editor{min-height:60px;border:1px solid} .editor p{margin:0;min-height:1em} svg{width:20px;height:20px;background:#ccc} a{cursor:pointer}</style>
+<main><p>Someone else's document • 9 pages <button aria-label="Next">&gt;</button></p><a href="/feed/update/urn:li:activity:500/">View post</a></main>
+<div role="dialog" style="display:none"><button>Done</button><button>Next</button><button>Post</button></div>
+<div id="app"></div><div id="toasts"></div>
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], app = $('#app'), path = location.pathname;
+const scene = Object.fromEntries(document.cookie.split('; ').map(c => c.split('='))), company = path.startsWith('/company/') ? path.split('/')[2] : '';
+// The cookie lang=xx gives everything a name that nobody knows, for the languages in which this page was never seen.
+const t = name => scene.lang ? 'x'.repeat(name.length) : name, view = name => scene.bare ? '' : `data-view-name="${name}"`;
+const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
+const later = (act, ms = 300) => setTimeout(act, ms);
+document.execCommand('defaultParagraphSeparator', false, 'p');
+let files = [], alt = '', poll = null, slides = null, deaf = +(scene.deaf || 0);
+
+function composer() {
+  const card = poll ? `<b>${poll.question}</b><p>You can see how people vote.</p>${poll.answers.slice(0, +(scene.card || 9)).map(a => `<div>${a}</div>`).join('')}`
+    : slides ? `<a ${view('share-detour-preview-edit')}>${slides.title}${slides.shown === 'none' ? '' : ` • ${scene.cardpages || slides.shown} ${t('pages')}`}</a>` : files.map(f => `<i>${f}</i>`).join('');
+  app.innerHTML = `<dialog open data-testid="dialog"><div role="button" aria-label="${t(`Post to ${decodeURIComponent(scene.audience || 'Anyone')}`)}">Me</div>
+    <div class="editor tiptap ProseMirror" role="textbox" contenteditable="true"><p><br></p></div><div id="card">${card}</div>
+    <div id="bar"><button aria-label="${t('Media')}" id="media" ${view('share-sharebox-bottom-bar-media')}><svg id="image-medium"></svg></button>
+    <button aria-label="${t('Expand content types')}" id="more"><svg id="add-medium"></svg></button>
+    <span id="types" hidden><a aria-label="${t('Event')}"><svg id="calendar-medium"></svg></a>${scene.nothing ? '' : `<a aria-label="${t('Poll')}" id="poll"><svg id="analytics-medium"></svg></a>
+    <a aria-label="${t('Document')}" id="document"><svg id="sticky-note-medium"></svg></a>`}</span></div>
+    <button ${view('share-post')} id="send" disabled><span>${t('Post')}</span></button></dialog>`;
+  const editor = $('.editor'), attached = () => files.length || poll || slides;
+  const refresh = () => {
+    if (scene.link === 'wins' && editor.innerText.includes('http')) { poll = slides = null; $('#card').innerHTML = '<p>example.com</p>'; }
+    $('#bar').hidden = !!attached() || editor.innerText.includes('http');
+    $('#send').disabled = !(editor.innerText.trim() || attached());
+  };
+  if (scene.inmenu) $('#types').append($('#media'));
+  inert($('#more'), () => { const row = $('#types'); row.hidden = !row.hidden; $('#more').ariaLabel = t(row.hidden ? 'Expand content types' : 'Collapse content types'); });
+  inert($('#media'), () => pick('image/*,video/*', true, chosen => { files = chosen.map(f => f.name); editMedia(); }));
+  if (!scene.nothing) { inert($('#poll'), editPoll); inert($('#document'), editDocument); }
+  inert($('#send'), publish);
+  editor.oninput = refresh;
+  refresh();
+}
+function pick(accept, multiple, act) {
+  const input = Object.assign(document.createElement('input'), { type: 'file', accept, multiple });
+  input.onchange = () => act([...input.files]);
+  input.click();
+}
+const panel = (title, body, end = '') => {
+  app.innerHTML = `<dialog open data-testid="dialog"><h2>${t(title)}</h2>${body}<p id="end"><button ${view('media-document-share-cancel')}><span>${t('Back')}</span></button>${end}</p></dialog>`;
+};
+const done = `<a id="done" aria-disabled="true" ${view('media-document-share-confirm')}><span><span>${t('Done')}</span></span></a>`;
+const refused = () => panel('Editor', '<h3>Something went wrong</h3><p>File(s) not supported. Upload a supported content type.</p><button>Try again</button>');
+const finish = act => inert($('#done'), () => {
+  if ($('#done').ariaDisabled === 'true' || deaf-- > 0) return;
+  if (!scene.busy) return act();
+  $('#end').hidden = true;  // it works for a while, and only then the window closes
+  later(act, 6000);
+});
+
+function editMedia() {
+  if (files.some(f => f.startsWith('square'))) return refused();
+  panel('Editor', `<button id="alt"><span>${t('Alternative text')}</span></button><span id="panel"></span>`, `<button id="next" disabled><span>${t('Next')}</span></button>`);
+  later(() => { $('#next').disabled = false; });
+  inert($('#next'), composer);
+  inert($('#alt'), () => {
+    $('#panel').innerHTML = `<textarea></textarea><button><span>${t('Add')}</span></button>`;
+    inert($('#panel button'), () => { alt = $('#panel textarea').value; $('#panel').innerHTML = ''; });
+  });
+}
+
+function editDocument() {
+  panel('Share a document', `<button id="choose" ${scene.lang ? view('media-document-share-select-file') : ''}><span>${t('Choose file')}</span></button><div id="preview"></div>`, done);
+  inert($('#choose'), () => pick('.doc,.docx,.pdf,.ppt,.pptx', false, async ([file]) => {
+    if (scene.lost) return;
+    const pages = (await file.text()).match(/\/Type\s*\/Page\b/g)?.length || 0;
+    if (!pages) return refused();
+    let arrived = false;
+    later(() => {
+      $('#choose').hidden = true;
+      $('#preview').innerHTML = `<label>${t('Document title')}*<input placeholder="${t('Add a descriptive title to your document')}"></label><i>0/58</i><p id="count"></p>`;
+      const field = $('#preview input'), refresh = () => { $('#done').ariaDisabled = String(!(field.value && arrived) || !!scene.stuck); };
+      field.oninput = refresh;
+      later(() => { arrived = true; refresh(); }, 600);
+      const shown = scene.pages || pages;
+      later(() => { if (shown !== 'none') $('#count').textContent = `${shown} ${t('pages')}`; }, 1500);  // later than “Done”
+      finish(() => { slides = { name: file.name, title: field.value, pages, shown: $('#count').textContent || shown === 'none' ? shown : 0 }; composer(); });
+    });
+  }));
+}
+
+function editPoll() {
+  const field = (name, length) => `<label>${t(name)}*<input maxlength="${length}"></label><i>0/${length}</i>`;
+  const names = scene.durations ? ['1 day', '1 week'] : ['1 day', '3 days', '1 week', '2 weeks'].map(name => name.split(' ')[0] + ' ' + t(name.split(' ')[1]));
+  const list = scene.select === 'custom'
+    ? `<div role="combobox" tabindex="0" aria-label="${t('Poll duration')}">${names[2]}</div><ul role="listbox" hidden>${names.map(n => `<li role="option">${n}</li>`).join('')}</ul>`
+    : `<select>${names.map((n, i) => `<option ${i === 2 ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+  panel('Create a poll', `<div id="fields">${field('Your question', 140)}${field('Option 1', scene.short || 30)}${field('Option 2', 30)}</div>
+    <button id="add"><span>${t('Add option')}</span></button>${list}<p>We don't allow requests for political opinions, medical information or other sensitive data.</p>`, done);
+  const values = () => $$('#fields input').map(e => e.value.trim());
+  $('#fields').oninput = () => { $('#done').ariaDisabled = String(values().slice(0, 3).some(v => !v)); };
+  inert($('#add'), () => {
+    if (scene.fixed) return;
+    $('#fields').insertAdjacentHTML('beforeend', field('Option', 30));
+    $('#add').hidden = $$('#fields input').length === 5;
+  });
+  if (scene.select === 'custom') {
+    inert($('[role=combobox]'), () => { $('[role=listbox]').hidden = false; });
+    $$('[role=option]').forEach(e => inert(e, () => { if (!scene.keeps) $('[role=combobox]').textContent = e.textContent; $('[role=listbox]').hidden = true; }));
+  }
+  finish(() => {
+    const [question, ...given] = values(), chosen = $('select')?.selectedOptions[0].text || $('[role=combobox]').textContent;
+    poll = { question, answers: given.filter(Boolean), duration: names.indexOf(chosen) };
+    composer();
+  });
+}
+
+function publish() {
+  const body = [...$('.editor').children].map(p => p.innerText.replace(/\n$/, '').trimEnd()), text = body.join('\n');
+  const toast = html => { $('#toasts').innerHTML = `<div role="alert">${html}</div>`; };
+  app.innerHTML = '';
+  $('main').insertAdjacentHTML('afterbegin', '<a href="/feed/update/urn:li:activity:501/">View post</a>');  // the feed goes on
+  fetch('https://www.linkedin.com/sent?' + new URLSearchParams({ body: JSON.stringify({ company, path, body, files, alt, poll, slides }) }));
+  if (text.includes('DUPLICATE')) return toast('This is a duplicate of your last post. <a href="/feed/update/urn:li:share:11/">View post</a>');
+  if (text.includes('OLDER')) return panel('Editor', '<p>You could not post this again.</p><a href="/feed/update/urn:li:share:11/">View post</a>');
+  if (text.includes('TROUBLE')) return toast('Something went wrong. <a href="/feed/update/urn:li:share:11/">View post</a>');
+  if (text.includes('SILENT')) return;
+  if (scene.window !== '0') app.innerHTML = '<dialog open><h2>Your post was successful</h2><a href="/feed/update/urn:li:share:77/?utm=x">View post</a></dialog>';
+  if (scene.toast !== '0') toast('Post successful. <a href="/feed/update/urn:li:activity:78/?utm=x">View post</a>');
+}
+if (!scene.start || path === '/sharing/compose' && scene.start === 'compose') later(composer, 600);
+else if (path === '/sharing/compose') { app.innerHTML = '<div><p>Start a post</p></div>'; inert(app.firstChild, composer); }
+</script>
