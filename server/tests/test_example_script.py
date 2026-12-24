@@ -11,7 +11,9 @@ import pytest
 
 SCRIPT = Path(__file__).parents[2] / "examples" / "post.py"
 ACCOUNT = {"id": 1, "platform": "x", "label": "Me", "status": "connected"}
-PLATFORM = {"key": "x", "name": "X", "types": [{"key": "post", "label": "Post", "options": []}, {"key": "poll", "label": "Poll", "options": [{"key": "answers", "kind": "answers"}]}]}
+PLATFORM = {"key": "x", "name": "X", "types": [
+    {"key": "post", "label": "Post", "options": []}, {"key": "poll", "label": "Poll", "options": [{"key": "answers", "kind": "answers"}]},
+]}
 
 
 @pytest.fixture
