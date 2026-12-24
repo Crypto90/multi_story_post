@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { del } from '../api'
-import { Dropzone, OlderFiles, Tile } from '../Dropzone'
+import { Dropzone, OlderFiles, pages, Tile } from '../Dropzone'
 import { go } from '../route'
 import { useStore } from '../store'
 import { bytes, seconds, showMoment } from '../time'
@@ -9,14 +9,14 @@ import { Empty, Segmented, Sheet } from '../ui'
 
 export function Library() {
   const store = useStore()
-  const [kind, setKind] = useState<'all' | 'image' | 'video'>('all')
+  const [kind, setKind] = useState<'all' | 'image' | 'video' | 'document'>('all')
   const [open, setOpen] = useState<Media | null>(null)
   const shown = store.media.filter((item) => kind === 'all' || item.kind === kind)
   return (
     <>
       <div className="top">
         <h1>Media</h1>
-        <Segmented label="Kind" value={kind} onChange={setKind} options={[['all', 'All'], ['image', 'Images'], ['video', 'Videos']]} />
+        <Segmented label="Kind" value={kind} onChange={setKind} options={[['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['document', 'PDF']]} />
       </div>
       <Dropzone />
       {shown.length ? <div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))' }}>{shown.map((item) => <Tile key={item.id} item={item} onClick={() => setOpen(item)} />)}</div>
@@ -30,10 +30,10 @@ export function Library() {
           </>
         }>
           <div className="frame" style={{ aspectRatio: `${open.width} / ${open.height}`, maxHeight: '56dvh', borderRadius: 10 }}>
-            {open.kind === 'video' ? <video src={`/api/media/${open.id}/file`} controls /> : <img src={`/api/media/${open.id}/file`} alt="" />}
+            {open.kind === 'video' ? <video src={`/api/media/${open.id}/file`} controls /> : <img src={`/api/media/${open.id}/${open.kind === 'document' ? 'thumb' : 'file'}`} alt="" />}
           </div>
           <p className="muted small">
-            {open.width}×{open.height}{open.kind === 'video' && `, ${seconds(open.duration)}${open.has_audio ? '' : ', no sound'}`}, {bytes(open.size)}, added {showMoment(open.created_at, store.settings.timezone)}
+            {open.kind === 'document' ? pages(open) : `${open.width}×${open.height}`}{open.kind === 'video' && `, ${seconds(open.duration)}${open.has_audio ? '' : ', no sound'}`}, {bytes(open.size)}, added {showMoment(open.created_at, store.settings.timezone)}
           </p>
         </Sheet>
       )}

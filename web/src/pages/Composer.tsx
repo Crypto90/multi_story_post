@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { post as send, put } from '../api'
-import { Dropzone, OlderFiles, Tile } from '../Dropzone'
+import { Dropzone, OlderFiles, pages, Tile } from '../Dropzone'
 import { holdsLink, withScheme } from '../link'
 import { go } from '../route'
 import { useStore } from '../store'
 import { addDays, clockTime, dayKey, deviceZone, sameClock, showMoment, toUtc, zoneName } from '../time'
 import type { Account, Brand, Check, Media, Options, Post, PostType } from '../types'
-import { Badge, Empty, Field, Icon, OptionFields, Segmented, Sheet, Switch } from '../ui'
+import { answersOf, Badge, Empty, Field, Icon, OptionFields, Segmented, Sheet, Switch } from '../ui'
 import { cancel, collect, useWaiting, type Upload } from '../uploads'
 
 type Pick = { account_id: number; post_type: string; options: Options }
@@ -66,7 +66,7 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   const targets = useMemo(
     () => picks.map((pick) => ({
       ...pick,
-      options: { ...pick.options, ...(pick.options.link ? { link: withScheme(String(pick.options.link)) } : {}), ...described({ ...draft.alts, ...ownAlt(pick) }) },
+      options: { ...pick.options, ...(pick.options.link ? { link: withScheme(String(pick.options.link)) } : {}), ...(pick.options.answers ? { answers: answersOf(pick.options).filter((answer) => answer.trim()) } : {}), ...described({ ...draft.alts, ...ownAlt(pick) }) },
     })),
     [draft.picks, draft.alts, store.accounts],
   )
@@ -110,13 +110,19 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   const wantsTitle = picks.some((pick) => typeOf(pick)?.options.some((option) => option.key === 'title'))
 
   const toggle = (account: Account, type: PostType) => {
-    const pick = { account_id: account.id, post_type: type.key, options: {} }
+    const pick: Pick = { account_id: account.id, post_type: type.key, options: {} }
+    const poll = picks.find((other) => isPoll(typeOf(other)) && other.options.answers)
+    if (poll && isPoll(type)) pick.options.answers = poll.options.answers
     const has = picks.some((other) => keyOf(other) === keyOf(pick))
     set({ picks: has ? picks.filter((other) => keyOf(other) !== keyOf(pick)) : [...picks, pick] })
     if (has) cancel(keep, keyOf(pick))
     else setTab(keyOf(pick))
   }
-  const change = (pick: Pick, options: Options) => set({ picks: picks.map((other) => (keyOf(other) === keyOf(pick) ? { ...other, options } : other)) })
+  /** All polls of a post have the same answers, so they are typed once. */
+  const change = (pick: Pick, options: Options) => set({
+    picks: picks.map((other) => (keyOf(other) === keyOf(pick) ? { ...other, options }
+      : options.answers !== pick.options.answers && isPoll(typeOf(other)) ? { ...other, options: { ...other.options, answers: options.answers } } : other)),
+  })
   const applyToSame = (pick: Pick) => {
     const platform = store.account(pick.account_id)!.platform
     set({ picks: picks.map((other) => (other.post_type === pick.post_type && store.account(other.account_id)!.platform === platform ? { ...other, options: { ...pick.options } } : other)) })
@@ -353,13 +359,16 @@ function attach(draft: Draft, { pick, done }: Upload): Draft {
 
 /** The files this post type accepts, or null when it accepts all of them (or none). */
 function fitting({ rule }: PostType, files: Media[]): number[] | null {
-  const right = files.filter((item) => rule.kinds.includes(item.kind) || (item.kind === 'image' && rule.still_seconds > 0))
+  const usable = files.filter((item) => rule.kinds.includes(item.kind) || (item.kind === 'image' && rule.still_seconds > 0))
+  const right = usable.some((item) => item.kind === 'document') ? usable.filter((item) => item.kind === 'document').slice(0, 1) : usable
   let videos = 0
   const kept = (rule.mixed ? right : right.filter((item) => item.kind === right[0].kind))
-    .filter((item) => item.kind === 'image' || !rule.max_videos || ++videos <= rule.max_videos)
+    .filter((item) => item.kind !== 'video' || !rule.max_videos || ++videos <= rule.max_videos)
     .slice(0, rule.max_count)
   return kept.length && kept.length < files.length ? kept.map((item) => item.id) : null
 }
+
+const isPoll = (type?: PostType) => !!type?.options.some((option) => option.kind === 'answers')
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
@@ -412,7 +421,7 @@ function MediaRow({ ids, types, alts, onIds, onAlt }: { ids: number[]; types: (P
               <Tile item={item}><button type="button" className="round corner" aria-label={`Remove ${item.name}`} onClick={() => onIds(ids.filter((_, i) => i !== index))}><Icon name="close" /></button></Tile>
               <div className="row" style={{ gap: 2 }}>
                 {ids.length > 1 && <button type="button" className="btn quiet icon small" disabled={!index} aria-label="Move left" onClick={() => move(index, -1)}><Icon name="left" size={15} /></button>}
-                <button type="button" className="btn quiet small grow" style={{ padding: 0 }} title={alts[id] || `Description for people who cannot see the ${item.kind === 'image' ? 'picture' : 'video'}`} onClick={() => setDescribe(item)}>{alts[id] ? 'Alt ✓' : 'Alt text'}</button>
+                {item.kind !== 'document' && <button type="button" className="btn quiet small grow" style={{ padding: 0 }} title={alts[id] || `Description for people who cannot see the ${item.kind === 'image' ? 'picture' : 'video'}`} onClick={() => setDescribe(item)}>{alts[id] ? 'Alt ✓' : 'Alt text'}</button>}
                 {ids.length > 1 && <button type="button" className="btn quiet icon small" disabled={index === ids.length - 1} aria-label="Move right" onClick={() => move(index, 1)}><Icon name="right" size={15} /></button>}
               </div>
             </div>
@@ -516,7 +525,8 @@ function Preview({ pick, type, draft }: { pick: Pick; type: PostType; draft: Dra
   const text = (pick.options.text as string | undefined) ?? draft.text
   const title = (pick.options.title as string) || draft.title
   const hasTitle = type.options.some((option) => option.key === 'title')
-  const frame = item && shape(type, item, (pick.options.fit as string) || 'auto')
+  const answers = isPoll(type) ? answersOf(pick.options).filter((answer) => answer.trim()) : []
+  const frame = item && shape(type, item, (pick.options.fit as string) || 'auto', files[0])
   return (
     <section className="phone" aria-label="Preview">
       <div className="head">
@@ -528,7 +538,8 @@ function Preview({ pick, type, draft }: { pick: Pick; type: PostType; draft: Dra
           {frame.how === 'blur' && <img className="blur" src={`/api/media/${item.id}/thumb`} alt="" />}
           {item.kind === 'video'
             ? <video key={item.id} className={frame.how === 'crop' ? 'fill' : ''} src={`/api/media/${item.id}/file`} poster={`/api/media/${item.id}/thumb`} controls muted playsInline preload="none" />
-            : <img className={frame.how === 'crop' ? 'fill' : ''} src={`/api/media/${item.id}/file`} alt="" />}
+            : <img className={frame.how === 'crop' ? 'fill' : ''} src={`/api/media/${item.id}/${item.kind === 'document' ? 'thumb' : 'file'}`} alt="" />}
+          {item.kind === 'document' && <span className="pages">{pages(item)}</span>}
           {frame.aspect < 0.65 && item.kind === 'image' && <div className="safe" title="Buttons of the app cover the area above and below" />}
           {files.length > 1 && <button type="button" className="pages" style={{ border: 0 }} onClick={() => setPage((page + 1) % files.length)}>{Math.min(page, files.length - 1) + 1} / {files.length}</button>}
         </div>
@@ -539,14 +550,20 @@ function Preview({ pick, type, draft }: { pick: Pick; type: PostType; draft: Dra
           {(type.max_text > 0 || type.needs_text) && text}
           {draft.link && !holdsLink(text, draft.link) && <span style={{ display: 'block', color: 'var(--signal-text)' }}>{draft.link}</span>}
         </div>
-      ) : !item && <div className="copy muted">Nothing to show yet.</div>}
+      ) : !item && !answers.length && <div className="copy muted">Nothing to show yet.</div>}
+      {answers.length > 0 && <ul className="poll">{answers.map((answer, index) => <li key={index}>{answer}</li>)}</ul>}
     </section>
   )
 }
 
 /** The same decision the server makes when it prepares the file. */
-function shape({ rule }: PostType, item: Media, fit: string): { aspect: number; how: 'keep' | 'blur' | 'crop' } {
+function shape({ rule }: PostType, item: Media, fit: string, first = item): { aspect: number; how: 'keep' | 'blur' | 'crop' } {
   const aspect = item.width / item.height || 1
+  if (item.kind === 'document') return { aspect, how: 'keep' }
+  if (rule.alike && item !== first) {
+    const goal = shape({ rule } as PostType, first, 'auto').aspect
+    return Math.abs(aspect / goal - 1) <= 0.01 || fit === 'none' ? { aspect, how: 'keep' } : { aspect: goal, how: fit === 'crop' ? 'crop' : 'blur' }
+  }
   const fits = (!rule.min_aspect || aspect >= rule.min_aspect * 0.99) && (!rule.max_aspect || aspect <= rule.max_aspect * 1.01)
   if (fits || fit === 'none') return { aspect, how: 'keep' }
   return { aspect: rule.target_aspect || (rule.min_aspect && aspect < rule.min_aspect ? rule.min_aspect : rule.max_aspect), how: fit === 'crop' ? 'crop' : 'blur' }

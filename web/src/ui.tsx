@@ -123,6 +123,36 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   )
 }
 
+/** The answers of a poll. A script may have sent them as one text with a line for each. */
+export const answersOf = ({ answers }: Options): string[] => (Array.isArray(answers) ? answers.map(String) : String(answers ?? '').split('\n').filter(Boolean))
+
+/** One field per answer. Empty ones are ignored. */
+function Answers({ id, option, values, onChange }: { id: string; option: Option; values: string[]; onChange: (values: string[]) => void }) {
+  const list = useRef<HTMLDivElement>(null)
+  const rows = [...values, ...Array(Math.max(0, option.min_items - values.length)).fill('')] as string[]
+  const more = rows.length < option.max_items
+  const add = () => {
+    onChange([...rows, ''])
+    setTimeout(() => list.current?.querySelectorAll('input')[rows.length]?.focus())
+  }
+  return (
+    <div ref={list} className="stack tight">
+      {rows.map((value, index) => (
+        <div key={index} className="row" style={{ gap: 6 }}>
+          <input
+            id={index ? undefined : id} className="input" value={value} aria-label={`Answer ${index + 1}`} placeholder={`Answer ${index + 1}`} autoComplete="off"
+            onChange={(e) => onChange(rows.map((old, i) => (i === index ? e.target.value : old)))}
+            onKeyDown={(e) => { if (e.key === 'Enter' && more && index === rows.length - 1 && value) { e.preventDefault(); add() } }}
+          />
+          {rows.length > option.min_items && <button type="button" className="btn quiet icon small" aria-label={`Remove answer ${index + 1}`} onClick={() => onChange(rows.filter((_, i) => i !== index))}><Icon name="close" size={15} /></button>}
+        </div>
+      ))}
+      {more && <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={add}>Add an answer</button>}
+      <span className="help">Up to {option.max_items}, each with up to {option.max_length} characters. The same for all polls of this post.</span>
+    </div>
+  )
+}
+
 /** Renders the form fields a platform describes. */
 export function OptionFields({ options, values, onChange, secret }: { options: Option[]; values: Options; onChange: (values: Options) => void; secret?: boolean }) {
   const set = (key: string, value: unknown) => onChange({ ...values, [key]: value })
@@ -139,6 +169,8 @@ export function OptionFields({ options, values, onChange, secret }: { options: O
                   {!option.choices.some((c) => c.value === String(value)) && <option value="">Choose …</option>}
                   {option.choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                 </select>
+              ) : option.kind === 'answers' ? (
+                <Answers id={id} option={option} values={answersOf(values)} onChange={(answers) => set(option.key, answers)} />
               ) : option.kind === 'textarea' ? (
                 <textarea id={id} className="input" value={String(value)} maxLength={option.max_length || undefined} onChange={(e) => set(option.key, e.target.value)} />
               ) : (

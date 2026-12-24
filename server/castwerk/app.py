@@ -34,7 +34,7 @@ from .db import Database
 from .events import Bus
 from .keys import ApiKeys, bearer
 from .keys import allowed as key_allowed
-from .media import IMAGE_TYPES, MB, PHOTO_TYPES, VIDEO_TYPES, MediaError, Pipeline, photo_to_jpeg, probe, thumbnail, upright
+from .media import IMAGE_TYPES, MB, MIMES, PHOTO_TYPES, MediaError, Pipeline, photo_to_jpeg, probe, thumbnail, upright
 from .phone import ADDRESS, Phone, PhoneError
 from .platforms import DRIVERS
 from .platforms.base import DriverError
@@ -73,6 +73,7 @@ class KnownOptions(BaseModel):
     link: Link | None = None
     media: list[int] | None = Field(default=None, max_length=50)
     alt: dict[str, str] | None = None
+    answers: Annotated[list[Annotated[str, Field(max_length=1000)]], Field(max_length=50)] | Annotated[str, Field(max_length=10_000)] | None = None
     fit: Literal["", "auto", "blur", "crop", "none"] | None = None
     mode: Literal["", "auto", "assist"] | None = None
     daily_limit: Annotated[int, Field(ge=0, le=1000)] | Literal[""] | None = None
@@ -744,8 +745,8 @@ def create_app(config: Config | None = None) -> FastAPI:
         name = Path(name.replace("\\", "/")).name or "file"
         suffix = Path(name).suffix.lower()
         name = f"{Path(name).stem[:190]}{suffix}" if len(name) > 200 else name
-        if suffix not in IMAGE_TYPES and suffix not in VIDEO_TYPES and suffix not in PHOTO_TYPES:
-            raise HTTPException(415, "use JPG, PNG, WebP, HEIC, AVIF, GIF, MP4, MOV, WebM or MKV files")
+        if suffix not in MIMES and suffix not in PHOTO_TYPES:
+            raise HTTPException(415, "use JPG, PNG, WebP, HEIC, AVIF, GIF, MP4, MOV, WebM, MKV or PDF files")
         token = secrets.token_hex(16)
         target = config.media_dir / f"part-{token}{suffix}"  # a leftover of a crash is deleted at the next start
         digest, size = hashlib.sha256(), 0
@@ -770,7 +771,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             info = await probe(target)
             target = target.rename(config.media_dir / f"{token}{info['suffix']}")
             media_id = db.insert(
-                "media", name=name, file=target.name, kind=info["kind"], mime=IMAGE_TYPES.get(target.suffix) or VIDEO_TYPES[target.suffix],
+                "media", name=name, file=target.name, kind=info["kind"], mime=MIMES[target.suffix], pages=info.get("pages", 0),
                 width=info["width"], height=info["height"], duration=info["duration"], size=size, sha256=digest.hexdigest(),
                 has_audio=int(info["has_audio"]), created_at=clock.iso(clock.now()),
             )

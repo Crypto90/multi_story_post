@@ -70,19 +70,32 @@ class Option:
 
     key: str
     label: str
-    kind: str = "text"  # text | textarea | select | switch | tags
+    kind: str = "text"  # text | textarea | select | switch | tags | answers (of a poll)
     help: str = ""
     default: Any = ""
     choices: tuple[tuple[str, str], ...] = ()
     required: bool = False
-    max_length: int = 0
+    max_length: int = 0  # for answers: of each one
+    min_items: int = 0
+    max_items: int = 0
 
     def public(self) -> dict:
         return {
             "key": self.key, "label": self.label, "kind": self.kind, "help": self.help, "default": self.default,
             "choices": [{"value": v, "label": n} for v, n in self.choices], "required": self.required,
-            "max_length": self.max_length,
+            "max_length": self.max_length, "min_items": self.min_items, "max_items": self.max_items,
         }
+
+
+def answers_of(most: int, length: int, least: int = 2) -> Option:
+    """The answers of a poll. They have the same name on every platform, so the editor asks for them only once per post."""
+    return Option("answers", "Answers", kind="answers", required=True, min_items=least, max_items=most, max_length=length)
+
+
+def answers(options: dict) -> list[str]:
+    """The answers as a list. A script may send them as one text with a line for each."""
+    value = options.get("answers") or []
+    return [line for line in (" ".join(str(line).split()) for line in (value.splitlines() if isinstance(value, str) else value)) if line]
 
 
 @dataclass(frozen=True)
@@ -176,7 +189,7 @@ class File:
     """A media file that already satisfies the rule of the post type."""
 
     path: Path
-    kind: str
+    kind: str  # image | video | document
     alt: str = ""
 
 

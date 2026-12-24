@@ -29,7 +29,7 @@ from .browser import BrowserError, Browsers
 from .config import Config
 from .db import Database
 from .events import Bus
-from .media import VIDEO_TYPES, MediaError, Pipeline
+from .media import DOCUMENT_TYPES, VIDEO_TYPES, MediaError, Pipeline
 from .phone import Phone, PhoneError
 from .platforms import DRIVERS
 from .platforms.base import (
@@ -327,13 +327,18 @@ class Publisher:
 
     async def _files(self, kind, options: dict, shared: list[int], early: bool = False) -> list[File]:
         """The files of a post, converted to what the post type accepts."""
-        files, alts = [], options.get("alt") or {}
+        files, alts, rule = [], options.get("alt") or {}, kind.rule
         for media_id in shared if options.get("media") is None else options["media"]:
             item = self.db.one("SELECT * FROM media WHERE id=?", media_id)
             if item is None:
                 raise MediaError("a file of this post was deleted from the media library")
-            path = await self.pipeline.prepare(item, kind.rule, options.get("fit") or "auto", early)
-            files.append(File(path, "video" if path.suffix.lower() in VIDEO_TYPES else "image", alts.get(str(media_id), "")))
+            if not files:
+                rule = kind.rule.like(item)
+            path = await self.pipeline.prepare(item, rule, options.get("fit") or "auto", early)
+            suffix = path.suffix.lower()
+            files.append(File(path, "video" if suffix in VIDEO_TYPES else "document" if suffix in DOCUMENT_TYPES else "image", alts.get(str(media_id), "")))
+        if rule.bind and files and all(file.kind == "image" for file in files):
+            return [File(await self.pipeline.bind([file.path for file in files], rule), "document")]
         return files
 
     async def _job(self, target: dict, account: dict, post: dict, driver, mode: str) -> Job:

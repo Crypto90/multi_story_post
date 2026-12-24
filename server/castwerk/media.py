@@ -9,8 +9,9 @@ import os
 import re
 import secrets
 import subprocess
+import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .config import Config
@@ -19,6 +20,8 @@ from .scrub import scrub
 IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 PHOTO_TYPES = {".heic", ".heif", ".hif", ".avif"}  # what new phones take; they become a JPEG when they are uploaded
 VIDEO_TYPES = {".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska", ".m4v": "video/mp4"}
+DOCUMENT_TYPES = {".pdf": "application/pdf"}
+MIMES = {**IMAGE_TYPES, **VIDEO_TYPES, **DOCUMENT_TYPES}
 # What ffprobe has to find inside. Playlists (concat, HLS) would pull other files of the server into a post.
 IMAGE_CODECS = {"mjpeg": ".jpg", "png": ".png", "apng": ".png", "webp": ".webp", "gif": ".gif"}
 VIDEO_CONTAINERS = {"mov", "matroska", "avi", "mpegts", "flv", "mpeg"}
@@ -44,7 +47,7 @@ class MediaError(Exception):
 class MediaRule:
     """What one post type accepts. Aspect is width / height."""
 
-    kinds: tuple[str, ...] = ("image", "video")
+    kinds: tuple[str, ...] = ("image", "video")  # and "document": one PDF, which always stands alone
     min_count: int = 0
     max_count: int = 1
     max_videos: int = 0  # 0 = only max_count counts
@@ -59,14 +62,25 @@ class MediaRule:
     max_seconds: float = 0
     image_format: str = "jpeg"  # jpeg | keep
     still_seconds: float = 0  # turn an image into a clip of this length when only video is accepted
+    alike: bool = False  # every file gets the shape of the first one
+    bind: bool = False  # the pictures become the pages of one PDF
+    document_mb: float = 100
+    max_pages: int = 300
 
     def public(self) -> dict:
         return {
             "kinds": list(self.kinds), "min_count": self.min_count, "max_count": self.max_count, "max_videos": self.max_videos, "mixed": self.mixed,
             "min_aspect": self.min_aspect, "max_aspect": self.max_aspect, "target_aspect": self.target_aspect,
             "image_mb": self.image_mb, "video_mb": self.video_mb, "min_seconds": self.min_seconds,
-            "max_seconds": self.max_seconds, "still_seconds": self.still_seconds,
+            "max_seconds": self.max_seconds, "still_seconds": self.still_seconds, "alike": self.alike,
         }
+
+    def like(self, first: dict) -> MediaRule:
+        """The rule for all files of a post whose first one is this."""
+        if not self.alike or not first["width"] or not first["height"]:
+            return self
+        aspect = _aspect_goal(self, first["width"], first["height"]) or first["width"] / first["height"]
+        return replace(self, min_aspect=aspect, max_aspect=aspect, target_aspect=aspect)
 
 
 async def _run(*args: str, timeout: float = 3600, patient: bool = False) -> bytes:
@@ -112,9 +126,19 @@ def _too_large(path: Path) -> bool:
         return False
 
 
+async def _pdf(command: str, *paths: Path) -> dict | None:
+    try:
+        return json.loads(await _run(sys.executable, "-m", "castwerk.pdf", command, *map(str, paths), timeout=300))
+    except MediaError as error:
+        said = str(error).rpartition(" / ")[2].rpartition(": ")[2]
+        raise MediaError(said if said.startswith(("this PDF", "the first page")) else "this PDF is damaged or too large") from error
+
+
 async def probe(path: Path) -> dict:
     """Read what the file really is. The extension alone is never trusted."""
     suffix = path.suffix.lower()
+    if suffix in DOCUMENT_TYPES:
+        return {"kind": "document", "suffix": suffix, "duration": 0, "has_audio": False, **await _pdf("look", path)}
     if suffix in IMAGE_TYPES and await asyncio.to_thread(_too_large, path):
         raise MediaError("this picture has too many pixels, make it smaller first")
     # The rotation of a phone photo is a property of its first frame, that of a video belongs to the stream.
@@ -263,6 +287,14 @@ def _tonemap(rows: bytes, layout: str, size: tuple[int, int], hdr: str, target: 
 
 
 async def thumbnail(source: Path, target: Path, kind: str, duration: float = 0) -> None:
+    if kind == "document":
+        part = target.with_suffix(f".{secrets.token_hex(4)}.part.jpg")
+        try:
+            await _pdf("draw", source, part)
+            os.replace(part, target)
+        finally:
+            part.unlink(missing_ok=True)
+        return
     seek = ["-ss", f"{min(1.0, duration / 3):.2f}"] if kind == "video" and duration else []
     part = target.with_suffix(f".{secrets.token_hex(4)}.part.jpg")  # two requests may ask for the same one
     try:
@@ -279,22 +311,35 @@ def check(rule: MediaRule, items: list[dict], fit: str = "auto") -> tuple[list[s
     """Return (errors, notes) for a list of media against a rule, before anything is rendered."""
     errors: list[str] = []
     notes: list[str] = []
+    documents = sum(item["kind"] == "document" for item in items)
     if len(items) < rule.min_count:
-        errors.append("needs at least one image or video" if rule.min_count == 1 else f"needs at least {rule.min_count} files")
+        needs = "a PDF or at least one picture" if "document" in rule.kinds else "at least one image or video"
+        errors.append(f"needs {needs}" if rule.min_count == 1 else f"needs at least {rule.min_count} files")
     if len(items) > rule.max_count:
         errors.append("takes no media" if rule.max_count == 0 else f"takes at most {rule.max_count} file{'s' if rule.max_count > 1 else ''}")
     elif rule.max_videos and sum(item["kind"] == "video" for item in items) > rule.max_videos:
         errors.append(f"takes at most {rule.max_videos} video{'s' if rule.max_videos > 1 else ''}")
     kinds = {item["kind"] for item in items}
-    if len(kinds) > 1 and not rule.mixed:
+    if items:
+        rule = rule.like(items[0])
+    if documents and "document" in rule.kinds and len(items) > 1:
+        errors.append("a PDF has to be the only file")
+    elif len(kinds) > 1 and not rule.mixed:
         errors.append("cannot mix images and videos")
     for item in items:
         if item["kind"] not in rule.kinds:
             if item["kind"] == "image" and rule.still_seconds:
                 notes.append(f"{item['name']}: the image becomes a {rule.still_seconds:g} second video")
             else:
-                errors.append(f"{item['name']}: only {' or '.join(rule.kinds)} files are accepted")
+                names = " or ".join("PDF" if kind == "document" else kind for kind in rule.kinds)
+                errors.append(f"{item['name']}: only {names} files are accepted" if rule.max_count else f"{item['name']}: no files are accepted")
                 continue
+        if item["kind"] == "document":
+            if item["pages"] > rule.max_pages:
+                errors.append(f"{item['name']}: more than {rule.max_pages} pages")
+            if item["size"] > rule.document_mb * MB:
+                errors.append(f"{item['name']}: larger than {rule.document_mb:g} MB")
+            continue
         if item["kind"] == "video":
             if rule.max_seconds and item["duration"] > rule.max_seconds + 0.5:
                 errors.append(f"{item['name']}: longer than {rule.max_seconds:g} seconds")
@@ -382,14 +427,43 @@ class Pipeline:
         key = hashlib.sha256(f"{PIPELINE}|{item['sha256']}|{rule}|{fit}".encode()).hexdigest()[:24]
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
-            for suffix in (".jpg", ".jpeg", ".png", ".webp", ".mp4"):
+            for suffix in (".jpg", ".jpeg", ".png", ".webp", ".mp4", ".pdf"):
                 cached = self.config.cache_dir / f"{key}{suffix}"
                 if cached.is_file():
                     os.utime(cached)
                     return cached
+            if item["kind"] == "document":
+                return await self._document(source, item, rule, self.config.cache_dir / f"{key}.pdf")
             if item["kind"] == "image" and "image" in rule.kinds:
                 return await self._image(source, item, rule, fit, self.config.cache_dir / f"{key}.jpg")
             return await self._video(source, item, rule, fit, self.config.cache_dir / f"{key}.mp4", early)
+
+    async def _document(self, source: Path, item: dict, rule: MediaRule, target: Path) -> Path:
+        if "document" not in rule.kinds:
+            raise MediaError(f"{item['name']}: a PDF cannot be used here")
+        return await self._write_pdf(target, rule, "clean", source)
+
+    async def bind(self, pictures: list[Path], rule: MediaRule) -> Path:
+        """One PDF with a page for each picture."""
+        key = hashlib.sha256("|".join([str(PIPELINE), *(path.name for path in pictures)]).encode()).hexdigest()[:24]
+        async with self._locks.setdefault(key, asyncio.Lock()):
+            target = self.config.cache_dir / f"{key}.pdf"
+            if target.is_file():
+                os.utime(target)
+                return target
+            return await self._write_pdf(target, rule, "bind", *pictures)
+
+    async def _write_pdf(self, target: Path, rule: MediaRule, command: str, *sources: Path) -> Path:
+        part = target.with_suffix(".part.pdf")
+        try:
+            async with self._pictures:
+                await _pdf(command, *([part, *sources] if command == "bind" else [*sources, part]))
+            if part.stat().st_size > rule.document_mb * MB:
+                raise MediaError(f"the PDF is larger than {rule.document_mb:g} MB")
+            os.replace(part, target)
+            return target
+        finally:
+            part.unlink(missing_ok=True)
 
     async def _image(self, source: Path, item: dict, rule: MediaRule, fit: str, target: Path) -> Path:
         graph, changed = _filters(item, rule, fit)

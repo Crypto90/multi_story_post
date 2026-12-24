@@ -121,3 +121,16 @@ def test_warnings_are_shown_before_a_rehearsal_ends(make_job, mode):
     with pytest.raises(StopBeforeSending):
         job.commit(["The topic could not be set."])
     assert job.lines == ["warning: The topic could not be set."] and not job.state["committed"]
+
+
+@pytest.mark.parametrize(("answers", "words"), [
+    (["Yes", "No"], ""), ("Yes\nNo\n\n", ""), (["Yes", " "], "at least 2 answers"), (None, "at least 2 answers"), (["Yes", "yes"], "are the same"),
+    (list("abcde"), "at most 4 answers"), (["Yes", "x" * 52], "2 characters too long (limit 50)"),
+])
+def test_the_answers_of_a_poll(check, answers, words):
+    errors = check("mastodon", "poll", {"answers": answers} if answers else {}, text="Friday?")
+    assert words in errors[0] if words else not errors
+
+
+def test_a_poll_takes_no_files(check):
+    assert "takes no media" in check("discord", "poll", {"answers": ["a", "b"]}, files=["photo"], text="Friday?")

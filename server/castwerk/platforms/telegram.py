@@ -11,12 +11,14 @@ import httpx
 
 from ..media import MB, MediaError, MediaRule, probe
 from ._page import length
-from .base import Driver, DriverError, File, Job, NeedsLogin, Option, Platform, PostType, Rejected, Result
+from .base import Driver, DriverError, File, Job, NeedsLogin, Option, Platform, PostType, Rejected, Result, answers, answers_of, left_out
 from .discord import final_text
 
 API = "https://api.telegram.org"
 TOKEN = re.compile(r"^\d+:[\w-]{20,}$")
 TEXT_LIMIT, CAPTION_LIMIT = 4096, 1024
+QUESTION, ANSWERS, ANSWER, BELOW = 300, 12, 100, 1024  # of a poll, the last one is the text below the question
+SECONDS = (("", "No end"), ("3600", "1 hour"), ("21600", "6 hours"), ("86400", "1 day"), ("259200", "3 days"), ("604800", "1 week"), ("2592000", "30 days"))
 REQUEST_LIMIT = 49 * MB  # Telegram takes 50 MB per upload, the rest is overhead
 # In all three cases Telegram never got the whole request, so it cannot have acted on it.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.WriteTimeout)
@@ -31,9 +33,21 @@ def topic_number(value: object) -> int:
     return int(found[1]) if found else 0
 
 
-def problems(_type: str, _text: str, _link: str, options: dict) -> list[str]:
-    topic = str(options.get("topic") or "").strip()
-    return [f"“{topic}” in the settings of the account holds no number of a topic, copy the link of the topic"] if topic and not topic_number(topic) else []
+def problems(post_type: str, text: str, link: str, options: dict) -> list[str]:
+    topic, found = str(options.get("topic") or "").strip(), []
+    if topic and not topic_number(topic):
+        found.append(f"“{topic}” in the settings of the account holds no number of a topic, copy the link of the topic")
+    if post_type == "poll" and (over := length(_below(text, link, options)) - BELOW) > 0:
+        found.append(f"the text below the question, with the link, is {over} characters too long (limit {BELOW})")
+    return found
+
+
+def _below(text: str, link: str, options: dict) -> str:
+    return final_text(str(options.get("below") or ""), left_out(text, link))
+
+
+def measure(post_type: str, text: str, link: str, _options: dict) -> int:
+    return length(text.strip() if post_type == "poll" else final_text(text, link))
 
 
 PLATFORM = Platform(
@@ -55,7 +69,7 @@ PLATFORM = Platform(
     daily_limit=30,
     min_gap_minutes=1,
     text_length=length,
-    measure=lambda _type, text, link, _options: length(final_text(text, link)),
+    measure=measure,
     problems=problems,
     types=(
         PostType(
@@ -69,6 +83,22 @@ PLATFORM = Platform(
             options=(
                 Option("silent", "Send without a sound", kind="switch", default=False),
                 Option("no_preview", "No preview for links", kind="switch", default=False),
+            ),
+        ),
+        PostType(
+            key="poll",
+            label="Poll",
+            rule=MediaRule(max_count=1, image_mb=9.5, video_mb=48, min_aspect=0.25, max_aspect=20),
+            max_text=QUESTION,
+            needs_text=True,
+            alt_text="",
+            note="The text is the question. The link goes below it.",
+            options=(
+                answers_of(ANSWERS, ANSWER, least=1),
+                Option("below", "Text below the question", kind="textarea", max_length=BELOW),
+                Option("duration", "Open for", kind="select", choices=SECONDS),
+                Option("multiple", "Several answers per person", kind="switch", default=False),
+                Option("silent", "Send without a sound", kind="switch", default=False),
             ),
         ),
     ),
@@ -193,6 +223,21 @@ async def _message(files: list[File], text: str, preview: dict) -> tuple[str, di
     return f"send{kind.title()}", {**items[0], kind: media}, files
 
 
+async def _poll(job: Job) -> tuple[str, dict, list[File]]:
+    question, given, below = job.text.strip(), answers(job.options), _below(job.text, job.link, job.options)
+    if not question or length(question) > QUESTION or not 1 <= len(given) <= ANSWERS or max(map(length, given)) > ANSWER:
+        raise Rejected(f"a poll on Telegram takes a question of {QUESTION} characters and {ANSWERS} answers of {ANSWER}")
+    fields: dict = {"question": question, "options": [{"text": answer} for answer in given], "allows_multiple_answers": bool(job.option("multiple", False))}
+    if below:
+        fields["description"] = below
+    if job.option("duration"):
+        fields["open_period"] = int(job.option("duration"))
+    if job.files:  # an upload is a form, and there these two have to be texts
+        fields["media"] = json.dumps({"type": "video" if job.files[0].kind == "video" else "photo", "media": "attach://file0"})
+        fields["options"] = json.dumps(fields["options"])
+    return "sendPoll", fields, job.files
+
+
 async def _send(client: httpx.AsyncClient, token: str, method: str, fields: dict, files: list[File]) -> dict:
     with ExitStack() as stack:
         uploads = {f"file{number}": (file.path.name, stack.enter_context(file.path.open("rb"))) for number, file in enumerate(files)}
@@ -208,7 +253,7 @@ async def publish(job: Job) -> Result:
     if (topic := topic_number(job.option("topic"))) > 1:  # 1 is the topic “General”, and Telegram refuses this number
         common["message_thread_id"] = topic
     preview = {"is_disabled": True} if job.option("no_preview", False) else {"url": job.link} if job.link else {}
-    messages = [await _message(files, text, preview) for files, text in _plan(job)]
+    messages = [await _poll(job)] if job.post_type == "poll" else [await _message(files, text, preview) for files, text in _plan(job)]
     first: dict = {}
     warnings: list[str] = []
     job.commit()

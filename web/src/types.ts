@@ -1,5 +1,6 @@
+export type Kind = 'image' | 'video' | 'document'
 export type Rule = {
-  kinds: ('image' | 'video')[]
+  kinds: Kind[]
   min_count: number
   max_count: number
   max_videos: number
@@ -12,16 +13,21 @@ export type Rule = {
   min_seconds: number
   max_seconds: number
   still_seconds: number
+  /** Every file gets the shape of the first one */
+  alike: boolean
 }
 export type Option = {
   key: string
   label: string
-  kind: 'text' | 'textarea' | 'select' | 'switch' | 'tags'
+  kind: 'text' | 'textarea' | 'select' | 'switch' | 'tags' | 'answers'
   help: string
   default: unknown
   choices: { value: string; label: string }[]
   required: boolean
   max_length: number
+  /** How many answers a poll takes */
+  min_items: number
+  max_items: number
 }
 export type Method = 'browser' | 'token' | 'phone'
 export type Mode = 'auto' | 'assist'
@@ -75,13 +81,15 @@ export type Brand = { id: number; name: string; color: string; slots: Slot[]; sn
 export type Media = {
   id: number
   name: string
-  kind: 'image' | 'video'
+  kind: Kind
   mime: string
   width: number
   height: number
   duration: number
   size: number
   has_audio: number
+  /** Of a PDF */
+  pages: number
   created_at: string
 }
 export type TargetStatus =

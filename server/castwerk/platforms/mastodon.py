@@ -12,12 +12,14 @@ from urllib.parse import urlsplit
 import httpx
 
 from ..media import MediaRule
-from .base import Driver, DriverError, File, Job, NeedsLogin, Option, Platform, PostType, Rejected, Result, left_out, text_limit
+from .base import Driver, DriverError, File, Job, NeedsLogin, Option, Platform, PostType, Rejected, Result, answers, answers_of, left_out, text_limit
 from .bluesky import LANGUAGES, bare, graphemes
 from .x import split_thread
 
 LIMIT = 500
 ALT = 1500
+ANSWERS, ANSWER = 4, 50  # of a poll, a server may allow more
+SECONDS = (("300", "5 minutes"), ("1800", "30 minutes"), ("3600", "1 hour"), ("21600", "6 hours"), ("86400", "1 day"), ("259200", "3 days"), ("604800", "1 week"))
 PAUSE = 3.0  # seconds between two looks at a video that is being processed
 VIDEO_MINUTES = 30
 VISIBLE = (("public", "Everyone"), ("unlisted", "Everyone, but not in timelines and search"), ("private", "Followers only"))
@@ -46,6 +48,11 @@ def measure(_type: str, text: str, link: str, options: dict) -> int:
     return max(weighted_length(part) for part in final_parts(text, link)) + graphemes(str(options.get("warning") or ""))
 
 
+COMMON = (
+    Option("visibility", "Visible for", kind="select", choices=(("", "Setting of the account"), *VISIBLE)),
+    Option("warning", "Content warning", max_length=200, help="Hides the post behind this line. It counts towards the length."),
+    Option("language", "Language of the text", kind="select", choices=LANGUAGES),
+)
 PLATFORM = Platform(
     key="mastodon",
     name="Mastodon",
@@ -78,11 +85,23 @@ PLATFORM = Platform(
             alt_text="all",
             max_alt=ALT,
             note="Up to 4 images or one video. A line with only --- starts the next part of a thread, the media goes to the first part.",
+            options=(*COMMON, Option("sensitive", "Hide the media until it is clicked", kind="switch", default=False)),
+        ),
+        PostType(
+            key="poll",
+            label="Poll",
+            rule=MediaRule(max_count=4, max_videos=1, mixed=False, image_mb=16, video_mb=99, image_format="keep"),
+            max_text=LIMIT,
+            needs_text=True,
+            alt_text="all",
+            max_alt=ALT,
+            note="Only servers with Mastodon 4.6 or newer take pictures or a video in a poll.",
             options=(
-                Option("visibility", "Visible for", kind="select", choices=(("", "Setting of the account"), *VISIBLE)),
-                Option("warning", "Content warning", max_length=200, help="Hides the post behind this line. It counts towards the length."),
-                Option("sensitive", "Hide the media until it is clicked", kind="switch", default=False),
-                Option("language", "Language of the text", kind="select", choices=LANGUAGES),
+                answers_of(ANSWERS, ANSWER),
+                Option("duration", "Open for", kind="select", default="86400", choices=SECONDS),
+                Option("multiple", "Several answers per person", kind="switch", default=False),
+                Option("hide_totals", "Hide the result until the end", kind="switch", default=False),
+                *COMMON,
             ),
         ),
     ),
@@ -137,12 +156,13 @@ async def verify(secrets: dict, _options: dict) -> str:
         return f"@{me['username']}@{client.base_url.host}"
 
 
-async def _server(client: httpx.AsyncClient) -> tuple[dict, bool]:
-    """Return the limits of this server and whether it is a real Mastodon."""
+async def _server(client: httpx.AsyncClient) -> tuple[dict, bool, bool]:
+    """Return the limits of this server, whether it is a real Mastodon, and whether it takes files in a poll."""
     reply = await _ask(client, "GET", "/api/v2/instance")
     busy = reply.status_code == 429 or reply.status_code >= 500
     about = _checked(reply) if reply.is_success or busy else {}  # some compatible servers only know the old address
-    return about.get("configuration") or {}, "mastodon" in str(about.get("source_url", ""))
+    real = "mastodon" in str(about.get("source_url", ""))
+    return about.get("configuration") or {}, real, real and int((about.get("api_versions") or {}).get("mastodon") or 0) >= 10  # since 4.6.0
 
 
 async def _upload(client: httpx.AsyncClient, file: File, limits: dict) -> str:
@@ -185,6 +205,18 @@ async def _create(client: httpx.AsyncClient, status: dict, real: bool) -> dict:
     raise RuntimeError("the server did not confirm the post")
 
 
+def _poll(job: Job, limits: dict) -> dict:
+    given, seconds = answers(job.options), int(job.option("duration", "86400"))
+    if limits.get("max_options") == 0:
+        raise Rejected("this server has no polls")
+    most, longest = limits.get("max_options") or ANSWERS, limits.get("max_characters_per_option") or ANSWER
+    if not 2 <= len(given) <= most or max(map(graphemes, given)) > longest:
+        raise Rejected(f"a poll on this server takes 2 to {most} answers of up to {longest} characters")
+    if not (limits.get("min_expiration") or 0) <= seconds <= (limits.get("max_expiration") or seconds):
+        raise Rejected("this server does not allow a poll of this length")
+    return {"poll": {"options": given, "expires_in": seconds, "multiple": bool(job.option("multiple", False)), "hide_totals": bool(job.option("hide_totals", False))}}
+
+
 async def publish(job: Job) -> Result:
     parts = final_parts(job.text, job.link)
     if len(job.files) > 1 and any(file.kind == "video" for file in job.files):
@@ -196,14 +228,17 @@ async def publish(job: Job) -> Result:
         common["language"] = job.option("language")
     url, last, warnings = "", "", []
     async with _client(job.secrets, httpx.Timeout(30, read=300, write=300)) as client:
-        limits, real = await _server(client)
+        limits, real, both = await _server(client)
         top = (limits.get("statuses") or {}).get("max_characters") or text_limit(LIMIT, job.options)
         if measure(job.post_type, job.text, job.link, job.options) > top:
             raise Rejected(f"with the link and the content warning the text is longer than the {top} characters of this server")
+        poll = _poll(job, limits.get("polls") or {}) if job.post_type == "poll" else {}
+        if poll and job.files and not both:
+            raise Rejected("this server takes no files together with a poll", hint="Mastodon 4.6 and newer do.")
         media = [await _upload(client, file, limits.get("media_attachments") or {}) for file in job.files]
         job.commit()
         for number, part in enumerate(parts):
-            status = {**common, "status": part, **({"in_reply_to_id": last} if number else {"media_ids": media} if media else {})}
+            status = {**common, "status": part, **({"in_reply_to_id": last} if number else {**({"media_ids": media} if media else {}), **poll})}
             try:
                 answer = await _create(client, status, real)
             except (DriverError, RuntimeError) as error:
@@ -213,6 +248,8 @@ async def publish(job: Job) -> Result:
                 if isinstance(error, DriverError) and not isinstance(error, Rejected):
                     job.uncommit()
                 raise
+            if poll and not number and not answer.get("poll"):
+                warnings.append("The post is online, but this server left the poll out.")
             last = answer["id"]
             url = url or answer.get("url") or answer.get("uri") or ""
     return Result(url, warnings)

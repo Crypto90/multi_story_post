@@ -126,6 +126,7 @@ SCHEMA = [
     -- The time of day a series wants, which does not exist in the night when summer time begins.
     ALTER TABLE posts ADD COLUMN repeat_time TEXT NOT NULL DEFAULT '';
     """,
+    "ALTER TABLE media ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;",  # of a PDF
 ]
 
 JSON_FIELDS = {"options", "media"}

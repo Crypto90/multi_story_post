@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 import websockets
 from fastapi.routing import APIRoute
+from pdfs import LOCKED, PLAIN
 
 from castwerk import app as app_module
 from castwerk import clock
@@ -1345,3 +1346,13 @@ async def test_a_platform_that_does_not_answer_is_no_sign_out(client, fake):
     fake.check = silent
     shown = await ok(client.post(f"/api/accounts/{account}/check"))
     assert (shown["status"], shown["status_note"]) == ("connected", "Fake cannot be reached")
+
+
+async def test_a_pdf_in_the_library(client):
+    item = await upload(client, "Slides.PDF", PLAIN)
+    assert (item["kind"], item["pages"], item["mime"], item["name"]) == ("document", 2, "application/pdf", "Slides.PDF")
+    thumb = await client.get(f"/api/media/{item['id']}/thumb")
+    assert thumb.status_code == 200 and thumb.content.startswith(b"\xff\xd8")
+    assert "password" in (await upload(client, "locked.pdf", LOCKED, 422))["detail"]
+    photo = await upload(client, "photo.pdf", b"\xff\xd8 not a PDF", 422)
+    assert "damaged" in photo["detail"]

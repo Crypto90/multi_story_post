@@ -22,6 +22,7 @@ class Mastodon:
         self.fail: list = []  # what happens to the next posts instead
         self.processing = 2  # how often a video is still being processed
         self.broken_video = False
+        self.no_polls = False
         self.busy = 0  # the status when the server has no time to name its limits
         self.about = {
             "source_url": "https://github.com/mastodon/mastodon",
@@ -70,6 +71,8 @@ class Mastodon:
         if answer is None or getattr(answer, "stored", False):
             if key not in self.keys:
                 media = [self.media[number] for number in status.get("media_ids", [])]
+                if status.get("poll") and media and self.about.get("api_versions", {}).get("mastodon", 0) < 10:
+                    return httpx.Response(422, json={"error": "Cannot attach more than 4 files"})
                 if not all(item["ready"] for item in media):
                     return httpx.Response(422, json={"error": "Cannot attach files that have not finished processing. Try again in a moment!"})
                 if len(media) > 4 or len(media) > 1 and any(item["video"] for item in media):
@@ -78,7 +81,7 @@ class Mastodon:
                     return httpx.Response(422, json={"error": "Validation failed: Text can't be blank"})
                 number = str(100 + len(self.posts))
                 self.posts.append(status)
-                self.keys[key] = {"id": number, "url": f"https://mastodon.example/@me/{number}"}
+                self.keys[key] = {"id": number, "url": f"https://mastodon.example/@me/{number}", "poll": None if self.no_polls else status.get("poll")}
         if isinstance(answer, Exception):
             raise answer
         return answer or httpx.Response(200, json=self.keys[key])
@@ -259,3 +262,45 @@ async def test_wrong_credentials(server, make_job):
         await verify({**SECRETS, "server": "moved.example"}, {})
     with pytest.raises(NeedsLogin, match="not the address"):
         await verify({**SECRETS, "server": "ftp://x"}, {})
+
+
+async def test_poll(server, make_job):
+    options = {"answers": "Yes\nNo", "duration": "3600", "multiple": True, "warning": "Spoiler"}
+    result = await publish(make_job("mastodon", "poll", "Stream on Friday?", secrets=SECRETS, options=options))
+    assert result.url
+    [status] = server.posts
+    assert status["poll"] == {"options": ["Yes", "No"], "expires_in": 3600, "multiple": True, "hide_totals": False}
+    assert status["status"] == "Stream on Friday?" and status["spoiler_text"] == "Spoiler" and "media_ids" not in status
+
+
+async def test_the_server_decides_about_polls(server, make_job):
+    server.about["configuration"]["polls"] = {"max_options": 5, "max_characters_per_option": 100, "min_expiration": 300, "max_expiration": 86400}
+    await publish(make_job("mastodon", "poll", "Hi", secrets=SECRETS, options={"answers": ["x" * 100, "b", "c", "d", "e"]}))
+    for options, words in (
+        ({"answers": list("abcdef")}, "2 to 5 answers"), ({"answers": ["a", "x" * 101]}, "100 characters"),
+        ({"answers": ["a", "b"], "duration": "604800"}, "of this length"),
+    ):
+        with pytest.raises(Rejected, match=words):
+            await publish(make_job("mastodon", "poll", "Hi", secrets=SECRETS, options=options))
+    assert len(server.posts) == 1
+
+
+async def test_files_in_a_poll(server, make_job, samples):
+    def poll():
+        return make_job("mastodon", "poll", "Which one?", [samples / "wide.jpg"], secrets=SECRETS, options={"answers": ["A", "B"]})
+
+    with pytest.raises(Rejected, match="no files together with a poll"):
+        await publish(poll())
+    assert not server.posts and not server.media
+    server.about["api_versions"] = {"mastodon": 10}
+    await publish(poll())
+    assert server.posts[0]["poll"]["options"] == ["A", "B"] and server.posts[0]["media_ids"] == ["1"]
+
+
+async def test_a_server_without_polls(server, make_job):
+    job = make_job("mastodon", "poll", "Hi", secrets=SECRETS, options={"answers": ["a", "b"]})
+    server.no_polls = True  # it drops what it does not know
+    assert "left the poll out" in (await publish(job)).warnings[0]
+    server.about["configuration"]["polls"] = {"max_options": 0}
+    with pytest.raises(Rejected, match="has no polls"):
+        await publish(job)

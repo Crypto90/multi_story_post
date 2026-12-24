@@ -65,6 +65,11 @@ class Telegram:
             items = json.loads(fields["media"])
             assert 2 <= len(items) <= 10
             assert [f"attach://{name}" for name in files] == [item["media"] for item in items]
+        elif method == "sendPoll":
+            options = json.loads(fields["options"]) if files else fields["options"]
+            if not all(1 <= length(option["text"]) <= 100 for option in options) or not 1 <= len(options) <= 12 or not 1 <= length(fields["question"]) <= 300:
+                return self.no(400, "Bad Request: poll question length must not exceed 300")
+            assert not files or json.loads(fields["media"])["media"] == "attach://file0" and list(files) == ["file0"]
         else:
             assert method in ("sendPhoto", "sendVideo")
             name = fields[method[4:].lower()]
@@ -287,3 +292,31 @@ def test_length():
 
 def test_no_descriptions():
     assert PLATFORM.type("message").alt_text == ""  # the bot interface has no field for them
+
+
+async def test_poll(telegram, make_job, samples):
+    options = {"answers": ["Yes", "No"], "duration": "86400", "multiple": True, "below": "Tell me why.", "topic": "7"}
+    result = await publish(make_job("telegram", "poll", "Stream on Friday?", secrets=SECRETS, link="https://twitch.tv/me", options=options))
+    assert result.url == "https://t.me/castwerk/41"
+    method, fields, _ = telegram.sent[0]
+    assert method == "sendPoll" and fields["question"] == "Stream on Friday?" and fields["options"] == [{"text": "Yes"}, {"text": "No"}]
+    assert fields["description"] == "Tell me why.\nhttps://twitch.tv/me" and fields["open_period"] == 86400 and fields["allows_multiple_answers"] is True
+    assert fields["message_thread_id"] == 7 and "is_anonymous" not in fields  # channels refuse polls that show names
+
+
+@pytest.mark.parametrize(("name", "kind"), [("wide.jpg", "photo"), ("wide.mp4", "video")])
+async def test_poll_with_a_file(telegram, make_job, samples, name, kind):
+    await publish(make_job("telegram", "poll", "Which one?", [samples / name], secrets=SECRETS, options={"answers": ["A", "B", "C"]}))
+    method, fields, files = telegram.sent[0]
+    assert method == "sendPoll" and json.loads(fields["media"]) == {"type": kind, "media": "attach://file0"} and files["file0"] == (samples / name).read_bytes()
+    assert [option["text"] for option in json.loads(fields["options"])] == ["A", "B", "C"] and "open_period" not in fields
+
+
+def test_the_editor_checks_a_poll():
+    account = {"id": 1, "platform": "telegram", "label": "Me", "status": "connected", "options": {}}
+    post = {"title": "", "text": "x" * 300, "link": "https://example.com", "media": []}
+
+    def errors(**options):
+        return check_target(None, post, account, "poll", {"answers": ["a", "b"], **options})["errors"]
+
+    assert errors(below="y" * 1004) == [] and "1 characters too long" in errors(below="y" * 1005)[0]

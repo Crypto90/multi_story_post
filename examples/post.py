@@ -5,6 +5,7 @@
   python post.py --list                  # accounts and their post types
   python post.py --to 3:story --to 5:short --file clip.mp4 --text "Live now!"
   python post.py --to 3:reel --file clip.mp4 --at "2027-01-15 18:00" --option share_to_feed=true
+  python post.py --to 7:poll --text "Stream on Friday?" --option answers=Yes --option answers=No
 """
 
 import argparse
@@ -46,7 +47,7 @@ def call(method, path, body=None, file=None, headers=None):
         sys.exit(f"{error.code}: {detail}")
     except urllib.error.URLError as error:
         if file and isinstance(error.reason, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
-            sys.exit(f"Castwerk ended the upload of {file.name}. It may be too large, or not an image or video that Castwerk knows.")
+            sys.exit(f"Castwerk ended the upload of {file.name}. It may be too large, or not a file that Castwerk knows.")
         raise Lost(error.reason) from error
     except (OSError, http.client.HTTPException) as error:
         raise Lost(error) from error
@@ -78,6 +79,8 @@ def read_options(pairs, kinds):
                 if text.lower() not in ("true", "false"):
                     sys.exit(f"--option {name} is a switch, use {name}=true or {name}=false")
                 options[name] = text.lower() == "true"
+            elif option and option["kind"] == "answers":  # one --option for each answer of a poll
+                options.setdefault(name, []).append(text)
             elif option or name in COMMON:
                 options[name] = text
             elif name in ("media", "alt"):  # a list of file numbers, or a description for each of them
@@ -100,7 +103,7 @@ def main():
     ask.add_argument("--text", default="")
     ask.add_argument("--title", default="")
     ask.add_argument("--link", default="")
-    ask.add_argument("--file", action="append", default=[], help="image or video, can be repeated")
+    ask.add_argument("--file", action="append", default=[], help="image, video or PDF, can be repeated")
     ask.add_argument("--option", action="append", default=[], metavar="NAME=VALUE", help="an option of the post type")
     when = ask.add_mutually_exclusive_group()
     when.add_argument("--at", help='your local time, for example "2027-01-15 18:00"')
