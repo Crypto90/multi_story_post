@@ -1,5 +1,6 @@
 import asyncio
 import json
+from contextlib import suppress
 from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
@@ -249,6 +250,32 @@ async def test_a_message_about_another_post_proves_nothing(post, quick):
     assert result.url.endswith("share:77/")
 
 
+@pytest.mark.parametrize("mode", ["auto", "rehearse"])
+async def test_never_writes_into_a_private_conversation(post, quick, mode):
+    """Enter would send the text to that person, even in a rehearsal."""
+    with suppress(StopBeforeSending):
+        _, body = await post("Eins\n\nZwei", pages=NEW, cookies="busyfeed=1", mode=mode)
+        assert body["body"] == ["Eins", "", "Zwei"]
+    assert not any("/private" in line for line in post.browsers.requests)
+
+
+async def test_a_composer_that_is_no_window(post, quick):
+    _, body = await post("Hallo\nWelt", pages=NEW, cookies="plain=1", link=LINK)
+    assert body["body"] == ["Hallo", "Welt", "", LINK]
+
+
+@pytest.mark.parametrize("said", ["tall.jpg was skipped. Images must be at least 200 pixels wide.", "tall.jpg ist leider nichts geworden"])
+async def test_never_goes_on_without_a_picture_whatever_linkedin_says(post, samples, quick, said):
+    with pytest.raises(DriverError, match="tall.jpg"):
+        await post("Zwei", [samples / "wide.jpg", samples / "tall.jpg"], pages=NEW, cookies=f"skips={quote(said)}")
+    assert not sent(post.browsers) and not post.job.state["committed"]
+
+
+async def test_signed_out_during_the_upload(post, pdf, quick):
+    with pytest.raises(NeedsLogin):
+        await post("Hallo", [pdf], pages=NEW, cookies="signsout=1", kind="document", title="Folien")
+
+
 async def test_other_fields_on_the_page(post, pdf, quick):
     """A comment in the feed and the search for messages look like the fields of the composer."""
     _, body = await post("Hallo", pages=NEW, cookies="busyfeed=1")
@@ -278,6 +305,7 @@ async def test_says_who_will_not_see_the_post(post):
 
 @pytest.mark.parametrize(("pages", "cookies"), [
     (PAGES, ""), (PAGES, "lang=de"), (PAGES, "frame=1 editor=quill"), (NEW, ""), (NEW, "bare=1 deaf=2"), (NEW, "lang=xx toast=0"), (NEW, "busy=1"),
+    (NEW, "deaf=1 redraw=1"), (NEW, "deaf=1 redraw=1 behind=1"), (NEW, "behind=1 busy=1"),
 ])
 async def test_document(post, pdf, monkeypatch, pages, cookies):
     monkeypatch.setattr(linkedin, "HOLD", 0)
@@ -306,7 +334,9 @@ async def test_document_through_the_field(post, pdf, quick, cookies):
     ("pages=1", "shows 1 pages, but the document has 2"), ("pages=none", "how many pages"), ("cardpages=0", "shows 0 pages"), ("deaf=99", "does not close"),
     ("stuck=1", "stayed disabled"), ("lost=1", "title of the document"), ("nothing=1", "no button for documents"), ("cut=3", "did not take the title"),
     ("link=wins", "whole document"), ("link=wins name=Folien%20%7C%20Mein%20Blog", "whole document"), ("drops=1", "whole document"),
-    ("cardpages=none link=wins name=Folien%20%7C%20Mein%20Blog", "whole document"),
+    ("cardpages=none link=wins name=Folien%20%7C%20Mein%20Blog", "whole document"), ("cardpages=none link=wins name=Folien", "whole document"),
+    ("link=wins name=Mein%20Blog%20%7C%202%20Tipps", "whole document"), ("link=wins name=example.com%20%E2%80%A2%202%20min", "whole document"),
+    ("drops=1 busyfeed=1", "whole document"),
 ])
 async def test_never_a_document_that_is_not_complete(post, pdf, quick, cookies, message):
     with pytest.raises(PageChanged, match=message) as error:
@@ -406,11 +436,20 @@ def test_reads_the_number_of_pages():
     assert linkedin.page_counts("0/58\nFolien 3 von 12\nabout 12 pages", "Folien") == []
 
 
+def test_the_number_of_pages_belongs_to_the_title():
+    for said in ("Folien • 12 pages", "Folien\n•\n12 pages", "Folien\n12 Seiten\nPost", "Me\nFolien 12 pages"):
+        assert linkedin.pages_of(said, "Folien") == [12], said
+    for said in ("Mein Blog | 12 Tipps\nFolien", "Folien\nexample.com • 12 min", "Anna\n12 Stunden", "Folien\nPost\n12 pages", "Meine Folien • 12 pages"):
+        assert linkedin.pages_of(said, "Folien") == [], said
+    assert linkedin.pages_of("3 Tipps • 12 pages", "3 Tipps") == linkedin.pages_of("3 • 12 pages", "3") == [12]
+
+
 # ---------------------------------------------------------------- polls
 
 
 @pytest.mark.parametrize(("pages", "cookies"), [
     (PAGES, ""), (PAGES, "lang=de"), (NEW, ""), (NEW, "bare=1 select=custom"), (NEW, "lang=xx deaf=1"),
+    (NEW, "deaf=1 redraw=1"), (NEW, "latelist=1 behind=1"),
 ])
 async def test_poll(post, monkeypatch, pages, cookies):
     monkeypatch.setattr(linkedin, "PAUSE", 1)

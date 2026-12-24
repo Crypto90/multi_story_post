@@ -285,6 +285,11 @@ async def _story(job: Job) -> Result:
         return Result(story["url"], warnings)
 
 
+def _same_name(one: str, other: str) -> bool:
+    """“My Page Berlin” is not “My Page”, and “C++” is not “C#”. An emoji may be a picture in one of the two places."""
+    return "".join(one.split()) == "".join(other.split()) or letters(one) == letters(other) and len(letters(other)) > 3
+
+
 async def _page_name(web: Web) -> str:
     names = [name.strip().split("\n")[0] for name in await web.locate("page_name").filter(visible=True).all_inner_texts() if name.strip()]
     if not names:
@@ -294,8 +299,13 @@ async def _page_name(web: Web) -> str:
 
 async def _check_author(web: Web, acting: str, name: str) -> None:
     """The page for stories may act as somebody else than the one before. A mistake here would show the story of a Page to private friends."""
-    form = letters(" ".join(await web.locate("story_form").all_inner_texts()))
-    if await _acting_page(web) != acting or letters(name) not in form:
+    wrong = await _acting_page(web) != acting
+    if name:
+        shown = [part for text in await web.locate("story_form").all_inner_texts() for part in re.split(r"[\n·•|]", text) if part.strip()]
+        if not shown:
+            raise PageChanged("could not see who this story would belong to", hint=f"Nothing was posted. {SWITCH}")
+        wrong = wrong or not any(_same_name(part, name) for part in shown)
+    if wrong:
         raise NeedsHuman(f"Facebook would not post this story as {f'“{name}”' if name else 'your own profile'}", hint=f"Nothing was posted. {SWITCH}")
 
 

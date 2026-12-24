@@ -51,6 +51,7 @@ class Kofi(FakeBrowsers):
             await context.route("**/sent?*", answer)
             await context.route("**/Gallery/AddGalleryItem", answer)
             await context.route("**/api/media/gallery-item/upload*", upload)
+            await context.route("**/api/other/upload", upload)
             yield context
 
 
@@ -136,13 +137,36 @@ async def test_several_images_in_one_post(post, samples):
 
 
 @pytest.mark.parametrize(("scene", "lost", "error", "words"), [
-    ("", 1, DriverError, "only 1 of 2 pictures"), ("apart", 0, PageChanged, "for each picture"), ("single", 0, PageChanged, "only one picture"),
+    ("", 1, DriverError, "only 1 of 2 pictures arrived"), ("apart", 0, PageChanged, "for each picture"), ("single", 0, PageChanged, "only one picture"),
+    ("hidden", 0, PageChanged, "for each picture"), ("beside", 0, PageChanged, "for each picture"), ("per", 0, PageChanged, "for each picture"),
+    # These two are only seen in the request itself, which then never leaves the browser.
+    ("unknown", 0, PageChanged, "for each picture"), ("elsewhere", 1, PageChanged, "only 1 of 2 pictures would be"),
 ])
 async def test_never_incomplete_and_never_in_pieces(post, samples, monkeypatch, scene, lost, error, words):
     monkeypatch.setattr(Job, "patience", 3)
     with pytest.raises(error, match=words):
         await post("image", "Zwei", [samples / "wide.jpg", samples / "tall.jpg"], title="Neu", browsers=Kofi(scene=scene, lost=lost))
     assert post.job.state["committed"] == 0 and not post.browsers.images
+
+
+async def test_never_an_image_post_without_its_image(post, samples, monkeypatch):
+    monkeypatch.setattr(Job, "patience", 3)
+    with pytest.raises(DriverError, match="only 0 of 1"):
+        await post("image", "Eins", [samples / "wide.jpg"], title="Neu", browsers=Kofi(lost=1))
+    assert post.job.state["committed"] == 0 and not post.browsers.images
+    result, _ = await post("image", "Eins", [samples / "wide.jpg"], title="Neu", browsers=Kofi(scene="elsewhere"))  # the request holds it
+    assert result.url and not result.warnings
+
+
+async def test_a_confirmed_post_never_fails(post, samples):
+    result, _ = await post("image", "Hallo", [samples / "wide.jpg"], title="Titel", browsers=Kofi(scene="busy"))
+    assert result.url == "https://ko-fi.com/i/INEW1"
+
+
+@pytest.mark.parametrize("title", ["Wochenbild", "Neues Video"])
+async def test_the_address_of_an_older_post_is_not_the_new_one(post, samples, title):
+    result, _ = await post("image", "Hallo", [samples / "wide.jpg"], title=title, browsers=Kofi(scene="notyet"))
+    assert result.url == "https://ko-fi.com/mia/posts"
 
 
 @pytest.mark.parametrize("body", ['{"success":false}', "", "<html>"])

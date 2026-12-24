@@ -16,20 +16,23 @@ const later = (act, ms = 300) => setTimeout(act, ms);
 document.execCommand('defaultParagraphSeparator', false, 'p');
 if (scene.busyfeed) {  // a comment that somebody began to write, and the window for private messages
   $('main').insertAdjacentHTML('beforeend', '<div class="tiptap ProseMirror" role="textbox" contenteditable="true"></div>');
-  $('#chat').innerHTML = '<div role="dialog"><h2>Messaging</h2><input type="text" placeholder="Search messages"></div>';
+  $('#chat').innerHTML = `<div role="dialog"><h2>Messaging</h2><input type="text" placeholder="Search messages"></div>
+    <div role="dialog"><h2>Anna</h2><p>2 Stunden</p><div role="textbox" contenteditable="true" id="private"></div></div>`;
+  $('#private').onkeydown = e => { if (e.key === 'Enter') fetch('/private'); };
 }
 let files = [], alt = '', poll = null, slides = null, deaf = +(scene.deaf || 0);
 
 function composer() {
   const card = poll ? `<b>${poll.question}</b><p>You can see how people vote.</p>${poll.answers.slice(0, +(scene.card || 9)).map(a => `<div>${a}</div>`).join('')}`
     : slides ? `<a ${view('share-detour-preview-edit')}>${slides.title}${slides.shown === 'none' ? '' : ` • ${scene.cardpages || slides.shown} ${t('pages')}`}</a>` : files.map(f => `<i>${f}</i>`).join('');
-  app.innerHTML = `<dialog open data-testid="dialog"><div role="button" aria-label="${t(`Post to ${decodeURIComponent(scene.audience || 'Anyone')}`)}">Me</div>
+  const tag = scene.plain ? 'div' : 'dialog open';  // some accounts were seen with a composer that is no window
+  app.innerHTML = `<${tag} data-testid="dialog"><div role="button" aria-label="${t(`Post to ${decodeURIComponent(scene.audience || 'Anyone')}`)}">Me</div>
     <div class="editor tiptap ProseMirror" role="textbox" contenteditable="true"><p><br></p></div><div id="card">${card}</div>
     <div id="bar"><button aria-label="${t('Media')}" id="media" ${view('share-sharebox-bottom-bar-media')}><svg id="image-medium"></svg></button>
     <button aria-label="${t('Expand content types')}" id="more"><svg id="add-medium"></svg></button>
     <span id="types" hidden><a aria-label="${t('Event')}"><svg id="calendar-medium"></svg></a>${scene.nothing ? '' : `<a aria-label="${t('Poll')}" id="poll"><svg id="analytics-medium"></svg></a>
     <a aria-label="${t('Document')}" id="document"><svg id="sticky-note-medium"></svg></a>`}</span></div>
-    <button ${view('share-post')} id="send" disabled><span>${t('Post')}</span></button></dialog>`;
+    <button ${view('share-post')} id="send" disabled><span>${t('Post')}</span></button></${tag.split(' ')[0]}>`;
   const editor = $('.editor'), attached = () => files.length || poll || slides;
   const refresh = () => {
     if (scene.link === 'wins' && editor.innerText.includes('http')) later(() => { poll = slides = null; $('#card').innerHTML = `<p>${decodeURIComponent(scene.name || 'example.com')}</p>`; }, 1500);
@@ -50,12 +53,15 @@ function pick(accept, multiple, act) {
   input.click();
 }
 const panel = (title, body, end = '') => {
-  app.innerHTML = `<dialog open data-testid="dialog"><h2>${t(title)}</h2>${body}<p id="end"><button ${view('media-document-share-cancel')}><span>${t('Back')}</span></button>${end}</p></dialog>`;
+  if (!scene.behind) app.innerHTML = '';  // otherwise the composer stays open behind it
+  app.insertAdjacentHTML('beforeend', `<dialog open data-testid="dialog"><h2>${t(title)}</h2>${body}<p id="end"><button ${view('media-document-share-cancel')}><span>${t('Back')}</span></button>${end}</p></dialog>`);
 };
+const redraw = () => $$('dialog input').forEach(e => { const copy = e.cloneNode(true); copy.value = e.value; e.replaceWith(copy); });
 const done = `<a id="done" aria-disabled="true" ${view('media-document-share-confirm')}><span><span>${t('Done')}</span></span></a>`;
 const refused = () => panel('Editor', '<h3>Something went wrong</h3><p>File(s) not supported. Upload a supported content type.</p><button>Try again</button>');
 const finish = act => inert($('#done'), () => {
-  if ($('#done').ariaDisabled === 'true' || deaf-- > 0) return;
+  if ($('#done').ariaDisabled === 'true') return;
+  if (deaf-- > 0) { if (scene.redraw) redraw(); return; }
   if (!scene.busy) return act();
   $('#end').hidden = true;  // it works for a while, and only then the window closes
   later(act, 6000);
@@ -64,6 +70,7 @@ const finish = act => inert($('#done'), () => {
 function editMedia() {
   if (files.some(f => f.startsWith('square'))) return refused();
   panel('Editor', `<button id="alt"><span>${t('Alternative text')}</span></button><span id="panel"></span>`, `<button id="next" disabled><span>${t('Next')}</span></button>`);
+  if (scene.skips) { files = files.slice(0, 1); $('#panel').insertAdjacentHTML('afterend', `<p role="alert">${decodeURIComponent(scene.skips)}</p>`); }
   later(() => { $('#next').disabled = false; });
   inert($('#next'), composer);
   inert($('#alt'), () => {
@@ -76,6 +83,7 @@ function editDocument() {
   panel('Share a document', `<button id="choose" ${scene.lang ? view('media-document-share-select-file') : ''}><span>${t('Choose file')}</span></button><div id="preview"></div>`, done);
   inert($('#choose'), () => pick('.doc,.docx,.pdf,.ppt,.pptx', false, async ([file]) => {
     if (scene.lost) return;
+    if (scene.signsout) { location.href = '/login'; return; }
     if (scene.alert) $('#preview').innerHTML = `<p role="alert">${decodeURIComponent(scene.alert)}</p>`;
     if (scene.alert && !scene.goeson) return;
     const pages = (await file.text()).match(/\/Type\s*\/Page\b/g)?.length || 0;
@@ -102,6 +110,7 @@ function editPoll() {
     : `<select>${names.map((n, i) => `<option ${i === 2 ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
   panel('Create a poll', `<div id="fields">${field('Your question', 140)}${field('Option 1', scene.short || 30)}${field('Option 2', 30)}</div>
     <button id="add"><span>${t('Add option')}</span></button>${list}<p>We don't allow requests for political opinions, medical information or other sensitive data.</p>`, done);
+  if (scene.latelist) { const list = $('select'); list.replaceWith(''); later(() => $('#add').after(list), 2000); }
   const values = () => $$('#fields input').map(e => e.value.trim());
   $('#fields').oninput = () => { $('#done').ariaDisabled = String(values().slice(0, 3).some(v => !v)); };
   inert($('#add'), () => {
@@ -130,7 +139,7 @@ function publish() {
   if (text.includes('OLDER')) return panel('Editor', '<p>You could not post this again.</p><a href="/feed/update/urn:li:share:11/">View post</a>');
   if (text.includes('TROUBLE')) return toast('Something went wrong. <a href="/feed/update/urn:li:share:11/">View post</a>');
   if (text.includes('SILENT')) return;
-  if (text.includes('OTHERS')) return toast('Anna commented on your post. <a href="/feed/update/urn:li:activity:5/">See</a>');
+  if (text.includes('OTHERS')) return toast('Anna commented on your post. <a href="/feed/update/urn:li:activity:5/">View post</a>');
   if (text.includes('PROCESSING')) return toast('Your post is being processed. <a href="/feed/update/urn:li:activity:5/">View post</a>');
   if (text.includes('SHORT')) return toast('Done. <a href="/feed/update/urn:li:activity:78/">View post</a>');
   if (text.includes('NOISE')) toast('Unable to load your notifications.');

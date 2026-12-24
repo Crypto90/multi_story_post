@@ -16,7 +16,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
-from playwright.async_api import Request, Response
+from playwright.async_api import Request, Response, Route
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from ..media import MediaRule
@@ -34,8 +34,13 @@ LIMITS = {"update": 800, "image": 700, "article": 40_000}
 ALT = 500
 PICTURES = 8  # in one image post, from the help pages of Ko-fi
 UPLOAD, CREATE = re.compile(r"/api/media/gallery-item/upload", re.I), re.compile(r"/Gallery/AddGalleryItem", re.I)
-SEPARATE = """() => [...document.querySelectorAll('input[type=checkbox], input[type=radio]')].some(e =>
-  e.checked && e.checkVisibility() && /individual|separate/i.test((e.labels?.[0] || e.parentElement).innerText))"""
+# A switch for one post per picture, by the words around it. Often the field itself is invisible, and its label is only drawn.
+SEPARATE = """() => [...document.querySelectorAll('input[type=checkbox], input[type=radio], [role=switch]')].some(e => {
+  if (!(e.checked ?? e.ariaChecked === 'true')) return false;
+  let row = e;
+  while (row.parentElement && !(row.innerText || '').trim()) row = row.parentElement;
+  return row.checkVisibility() && row.innerText.length < 200 && /individual|separate|(post|item)s? (per|for each)/i.test(row.innerText);
+})"""
 AUDIENCES = (("everyone", "Everyone"), ("supporters", "Supporters"), ("members", "Members"))
 SET_ARTICLE = """html => {
   const editor = window.FroalaEditor?.INSTANCES?.[0];
@@ -129,7 +134,7 @@ async def publish(job: Job) -> Result:
     async with tab(job, page) as web:
         await web.click_if("cookies")
         if job.post_type == "image":
-            earlier = await _addresses(web)
+            earlier = await _listed(web, page)
             warnings = await _image(web, job, title, text)
             return Result(await _address_of(web, f"{page}/posts", title, earlier), warnings)
         await _update(web, job, text)
@@ -179,7 +184,7 @@ async def _image(web: Web, job: Job, title: str, text: str) -> list[str]:
         raise PageChanged("Ko-fi did not ask for the picture") from None
     if len(job.files) > 1 and not chooser.is_multiple():
         raise PageChanged("Ko-fi takes only one picture here")
-    gallery = Gallery(web)  # the pictures go up before the button is pressed
+    gallery = Gallery(web, len(job.files))  # the pictures go up before the button is pressed
     await chooser.set_files([file.path for file in job.files])
     await web.find("image_title", 60)
     await _fill(web, "image_title", title)
@@ -187,37 +192,50 @@ async def _image(web: Web, job: Job, title: str, text: str) -> list[str]:
     if job.option("audience", "everyone") != "everyone":
         await _audience(web, dict(AUDIENCES)[job.option("audience")])
     await web.enabled("image_send", job.patience)
-    if len(job.files) > 1:
-        await _all_there(web, job, gallery)
+    await _all_there(web, job, gallery)
     button = await web.enabled("image_send", 30)
 
+    async def press() -> None:
+        await gallery.guard()
+        await button.click()
+
     async def saved(_answers: Answers) -> bool:
+        if gallery.stopped:
+            job.uncommit()  # the request never left the browser
+            raise PageChanged(gallery.stopped, hint="Nothing was posted. Open the account and look at the window for images on Ko-fi.")
         return gallery.saved
 
-    await _send(web, job, f"{title} {text}", button.click, saved)
-    if gallery.separate:
-        return ["Ko-fi was asked for one post per picture. Look at your page."]
-    if gallery.used not in (0, len(job.files)):  # 0: Ko-fi names them in another way now
-        return [f"Only {gallery.used} of {len(job.files)} pictures are in the post."]
-    return []
+    await _send(web, job, f"{title} {text}", press, saved)
+    return [] if gallery.checked else ["The post is online, but Castwerk could not check that all pictures are in it."]
 
 
 class Gallery:
     """What Ko-fi says about the pictures and about the post they belong to. A dialog that closes proves nothing, and
     neither does the status 200: the answer to the post itself holds “success”."""
 
-    def __init__(self, web: Web) -> None:
-        self.started, self.there, self.used, self.saved, self.separate = False, 0, 0, False, False
+    def __init__(self, web: Web, wanted: int) -> None:
+        self._page, self._wanted = web.page, wanted
+        self.started, self.there, self.checked, self.saved, self.stopped = False, 0, False, False, ""
         web.page.on("request", self._sent)
         web.page.on("response", self._read)
 
     def _sent(self, request: Request) -> None:
         self.started = self.started or bool(UPLOAD.search(request.url))
-        if CREATE.search(request.url):
-            body = request.post_data or ""
-            self.separate = bool(re.search(r'"UploadAsIndividualImages"\s*:\s*"?true', body, re.I))
-            found = re.search(r'"ImageUploadIds"\s*:\s*\[([^\]]*)\]', body, re.I)
-            self.used = len([number for number in found[1].split(",") if number.strip()]) if found else 0
+
+    async def guard(self) -> None:
+        """Read the request that creates the post before it leaves the browser."""
+        await self._page.route(CREATE, self._check)
+
+    async def _check(self, route: Route) -> None:
+        body = route.request.post_data or ""
+        found = re.search(r'"ImageUploadIds"\s*:\s*\[([^\]]*)\]', body, re.I)
+        pictures = len([number for number in found[1].split(",") if number.strip(' "')]) if found else self._wanted
+        if self._wanted > 1 and re.search(r'"UploadAsIndividualImages"\s*:\s*"?true', body, re.I):
+            self.stopped = "Ko-fi would make a post of its own for each picture"
+        elif pictures != self._wanted:
+            self.stopped = f"only {pictures} of {self._wanted} pictures would be in the post"
+        self.checked = bool(found)
+        await (route.abort() if self.stopped else route.fallback())
 
     async def _read(self, response: Response) -> None:
         wanted = UPLOAD.search(response.url) or CREATE.search(response.url)
@@ -232,12 +250,12 @@ class Gallery:
 async def _all_there(web: Web, job: Job, gallery: Gallery) -> None:
     """One post with all pictures, not without one of them and not one post for each."""
     clock = asyncio.get_running_loop().time
-    end = clock() + (job.patience if gallery.started else 5)
-    while gallery.there < len(job.files) and clock() < end:
+    start = clock()
+    while gallery.there < len(job.files) and clock() < start + (job.patience if gallery.started else 5):  # it may begin a moment later
         await web.page.wait_for_timeout(500)
     if gallery.started and gallery.there != len(job.files):
         raise DriverError(f"only {gallery.there} of {len(job.files)} pictures arrived at Ko-fi")
-    if await web.page.evaluate(SEPARATE):
+    if len(job.files) > 1 and await web.page.evaluate(SEPARATE):
         raise PageChanged("Ko-fi would make a post of its own for each picture", hint="Nothing was posted. Switch off the option for individual images on Ko-fi.")
 
 
@@ -247,12 +265,27 @@ async def _addresses(web: Web) -> list[tuple[str, str]]:
     return [(value, text) for value, text in await web.locate("post_address").evaluate_all(read) if re.search(r"ko-fi\.com/i/\w+$", value, re.I)]
 
 
-async def _address_of(web: Web, page: str, title: str, earlier: list[tuple[str, str]]) -> str:
+async def _listed(web: Web, page: str) -> set[str] | None:
+    """The posts that are in the list before the new one, or None when it could not be read."""
+    found = None
+    with suppress(PageChanged, PlaywrightError):
+        await web.goto(f"{page}/posts")
+        await web.find("post_address", 5, visible=False)
+        await web.page.wait_for_timeout(1000)
+        found = {value for value, _text in await _addresses(web)}
+    await web.goto(page)
+    await web.click_if("cookies")
+    return found
+
+
+async def _address_of(web: Web, page: str, title: str, earlier: set[str] | None) -> str:
     """The address of the new post, or the page with all posts when it is not certain which one it is."""
+    if earlier is None or not title:
+        return page
     with suppress(DriverError, PlaywrightError):  # the post is online, whatever happens here
         await web.goto(page)
         await web.find("post_address", 10, visible=False)
-        new = [value for value, text in await _addresses(web) if title and title in text and value not in dict(earlier)]
+        new = [value for value, text in await _addresses(web) if value not in earlier and title in map(str.strip, text.splitlines())]
         if len(new) == 1:
             return new[0]
     return page
@@ -386,13 +419,16 @@ async def _send(
     while clock() < start + WAIT or answers.running and clock() < start + job.patience:  # never close the page in the middle of an upload
         await web.page.wait_for_timeout(500)
         try:
+            if await done(answers):
+                return
             # The firewall of Ko-fi says "a lot of traffic" when it dislikes the text itself. Nothing was saved then.
             if not FIREWALL.search(own) and any(text not in before for text in await firewall.all_inner_texts()):
+                await web.page.wait_for_timeout(1000)  # older posts that load only now may contain these words too
+                if await done(answers):
+                    return
                 raise Rejected("the firewall of Ko-fi refused the text", hint="This happens with command lines such as curl or wget. Remove them and try again.")
             if answers.signed_out.search(web.page.url):
                 raise RuntimeError("Ko-fi signed out while the post was being sent")
-            if await done(answers):
-                return
         except PlaywrightError:
             pass  # the page is just changing
     await web.page.wait_for_timeout(1000)  # an answer that has just arrived is still being read

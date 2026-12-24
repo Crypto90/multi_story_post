@@ -1,6 +1,6 @@
 import json
 from functools import partial
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 import pytest
 from meta_site import Site, check
@@ -258,6 +258,20 @@ async def test_the_page_for_stories_acts_as_somebody_else(story, scene, cookies,
     with pytest.raises(NeedsHuman, match=f"would not post this story as .?{who}"):
         await publish(job)
     assert not browsers.stories() and job.state["committed"] == 0
+
+
+@pytest.mark.parametrize(("name", "other"), [("My Page", "My Page Berlin"), ("AI", "Another Page"), ("C++", "C#"), ("🎮🔥", "🎮"), ("Story", "Another Page")])
+async def test_a_name_that_only_looks_like_the_other(story, name, other):
+    job, browsers = story(cookies=[("i_user", "55"), ("name", quote(name)), ("other", quote(other))], options={"page": MYPAGE})
+    with pytest.raises(NeedsHuman, match="would not post this story"):
+        await publish(job)
+    assert not browsers.stories()
+
+
+async def test_story_of_a_page_with_an_unusual_name_or_layout(story):
+    for scene, name in (("", "🎮 🔥"), ("wrapped", "My Page")):
+        job, browsers = story(scene, cookies=[("i_user", "55"), ("name", quote(name)), ("other", quote(name))], options={"page": MYPAGE})
+        assert (await publish(job)).url and len(browsers.stories()) == 1
 
 
 @pytest.mark.parametrize(("scene", "error"), [("asks-again", NeedsLogin), ("checkpoint", NeedsHuman)])

@@ -24,9 +24,9 @@ if (is('led-away') && !sessionStorage.seen || is('never-there')) { sessionStorag
 if (is('leaves-later') && !sessionStorage.seen) { sessionStorage.seen = 1; setTimeout(() => location.replace('https://www.facebook.com/'), 1500); }
 
 const old = is('old');  // the form was a navigation until the end of October 2026
-$('#page').innerHTML = `<div ${old ? 'role="navigation"' : 'role="region" aria-label="Stories Creation Form"'} id="form">
+$('#page').innerHTML = `${is('wrapped') ? '<div>' : ''}<div ${old ? 'role="navigation"' : 'role="region" aria-label="Stories Creation Form"'} id="form">
     <h2>Your story</h2><div role="button" aria-label="Story privacy settings" aria-haspopup="dialog" id="privacy"><svg width="9" height="9"></svg></div>
-    <p>${is('robot-name') ? 'KI-Kunst AI' : !acting ? 'Max' : acting === '99' ? 'My Page' : 'Another Page'}</p><div id="tools"></div><div id="foot"></div></div>
+    <p>${is('robot-name') ? 'KI-Kunst AI' : !acting ? 'Max' : acting === '99' ? 'My Page' : decodeURIComponent((document.cookie.match(/other=([^;]+)/) || [])[1] || 'Another Page')}</p><div id="tools"></div><div id="foot"></div></div>${is('wrapped') ? '</div>' : ''}
   <div role="main" aria-label="Stories Creation Preview" id="main"></div>`;
 $('#privacy').onclick = () => { throw Error('nobody asked for that'); };
 $('#main').innerHTML = `<div role="button" class="tile" id="media"><img src='${PICTURE}'>Create a photo or video story</div><div role="button" class="tile"><img src='${PICTURE}'>Create a text story</div>

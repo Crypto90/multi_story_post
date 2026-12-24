@@ -3,8 +3,9 @@
   "cookies": ["button[action-type=\"DENY\"]", "button:text-is(\"Reject\")", "button:text-is(\"Ablehnen\")"],
   "dialog": ["dialog[open]", "[role=dialog]"],
   "text": [
-    ":is(dialog[open], [role=dialog]) :is(.ProseMirror, .ql-editor, [role=textbox])[contenteditable=\"true\"]",
-    "body:not(:has(dialog[open], [role=dialog])) :is(.tiptap.ProseMirror[role=\"textbox\"], .ql-editor[contenteditable=\"true\"])"
+    ":is(dialog[open], [role=dialog]) :is(.tiptap.ProseMirror[role=\"textbox\"], .ql-editor[contenteditable=\"true\"]):not([class*=\"msg-\"], [class*=\"msg-\"] *)",
+    "dialog[open] :is(.ProseMirror, [role=textbox])[contenteditable=\"true\"]:not([class*=\"msg-\"], [class*=\"msg-\"] *)",
+    "body:not(:has(:is(dialog[open], [role=dialog]):visible)) :is(.tiptap.ProseMirror[role=\"textbox\"], .ql-editor[contenteditable=\"true\"]):not([class*=\"comment\" i] *, [class*=\"msg-\"] *)"
   ],
   "start_post": [
     "button:has-text(\"Start a post\")",
@@ -64,6 +65,7 @@
   ],
   "document_file": "input[type=file][accept*=\"pdf\" i]",
   "document_title": "input:is([type=text], :not([type]))",
+  "document_card": ["[data-view-name=\"share-detour-preview-edit\"]", "[data-view-name=\"share-detour-preview-remove\"]"],
   "poll_entry": [
     ":is(dialog[open], [role=dialog]) :is(a, button)[aria-label=\"Poll\"]",
     ":is(a, button)[aria-label=\"Create a poll\"]",

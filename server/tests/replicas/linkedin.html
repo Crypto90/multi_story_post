@@ -9,7 +9,10 @@ document.execCommand('defaultParagraphSeparator', false, 'p');
 let files = [], alt = '', uploading = false, poll = null, slides = null, pages = 0;
 // The real page reacts to the click event itself, a real mouse does nothing.
 const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
-const toast = html => { $('#toasts').innerHTML = `<div class="artdeco-toast-item">${html}</div>`; };
+const toast = html => {  // every part of a message has a class with “toast”, the link too
+  $('#toasts').innerHTML = `<section class="artdeco-toasts"><div class="artdeco-toast-item"><div class="artdeco-toast-item__content">
+    <p class="artdeco-toast-item__message">${html.replace('<a ', '<a class="artdeco-toast-item__cta" ')}</p></div></div></section>`;
+};
 
 function composer() {
   app.innerHTML = `<div role="dialog"><button class="share-unified-settings-entry-button">Me<br>Post to ${cookies.includes('audience=') ? 'Connections only' : 'Anyone'}</button><div class="editor ${quill ? 'ql-editor' : 'tiptap ProseMirror'}" role="textbox" contenteditable="true"><p><br></p></div>
@@ -94,7 +97,7 @@ function editDocument() {
 function publish() {
   const body = [...$('.editor').children].map(p => p.innerText.replace(/\n$/, '').trimEnd()), text = body.join('\n');
   if (text.includes('DUPLICATE')) return toast('Unable to share: this is a duplicate of your last post. <a href="/feed/update/urn:li:share:11/">View post</a>');
-  if (text.includes('WRONG')) return toast('Something went wrong. Please try again.');
+  if (text.includes('WRONG')) return toast('Something went wrong. Please try again. <a href="/feed/update/urn:li:share:11/">View post</a>');
   if (text.includes('SILENT')) return;
   const said = decodeURIComponent((cookies.match(/said=([^;]+)/) || [])[1] || '');
   if (said) toast(said);
