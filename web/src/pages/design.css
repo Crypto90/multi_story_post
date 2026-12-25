@@ -1,0 +1,39 @@
+.design-top { min-height: 38px; } /* nothing moves when “Start over” appears */
+.design { display: grid; grid-template-columns: minmax(0, 1fr) clamp(180px, 34%, 400px); gap: 20px; align-items: start; }
+.design > * { min-width: 0; }
+.design .side { position: sticky; top: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.design .show { padding: 0; border: 0; background: none; justify-self: center; max-width: 100%; border-radius: 12px; }
+.design .show canvas { display: block; max-width: 100%; max-height: calc(100dvh - 190px); border-radius: 12px; box-shadow: var(--shadow); }
+.design .input { scroll-margin-top: 90px; }
+.design textarea.input { min-height: 66px; }
+.design textarea.input.text { min-height: 112px; }
+.design .too-long { color: var(--warn); font-weight: 600; }
+.design .week-rows { display: grid; gap: 6px; }
+.design .week-row { display: grid; grid-template-columns: 92px 92px minmax(0, 1fr); gap: 6px; }
+.design .week-row .label { padding-left: 2px; }
+.design .week-row .help { grid-column: 1 / -1; font-size: 12.5px; }
+.design .looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 10px; }
+.design .looks button { display: grid; grid-template-rows: 1fr auto; gap: 6px; justify-items: center; align-items: center; padding: 7px 7px 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); font-weight: 600; font-size: 13px; color: var(--muted); }
+.design .looks button:hover { border-color: var(--muted); }
+.design .looks button[aria-pressed='true'] { outline: 3px solid var(--signal); outline-offset: -1px; color: var(--ink); }
+.design .looks canvas { display: block; max-width: 100%; max-height: 150px; border-radius: 5px; }
+.design input[type='color'] { width: 58px; padding: 4px; cursor: pointer; }
+.design input[type='range'] { width: 100%; min-height: 32px; accent-color: var(--signal); }
+.design .behind { width: 74px; height: 74px; object-fit: cover; border-radius: 9px; border: 1px solid var(--line); }
+.design-large { display: block; margin: 0 auto; max-width: 100%; max-height: calc(100dvh - 130px); border-radius: 10px; }
+.saved-picture { display: block; margin: 0 auto; max-width: 100%; max-height: 38dvh; border-radius: 10px; box-shadow: var(--shadow); }
+
+@media (max-width: 1080px) {
+  .design { grid-template-columns: minmax(0, 1fr) clamp(180px, 31%, 400px); }
+  .design .week-row { grid-template-columns: 66px 74px minmax(0, 1fr); }
+  .design .week-row .input { padding-inline: 8px; }
+}
+@media (max-width: 760px) {
+  .design-top { min-height: 44px; }
+  .design-top h1 { width: auto; }
+  .design { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .design .side { order: -1; top: 0; z-index: 30; margin: 0 -14px; padding: 10px 14px; grid-template-columns: auto minmax(0, 1fr); align-items: center; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .design .show canvas { max-height: min(196px, 27dvh); max-width: 52vw; border-radius: 8px; }
+  .design .show { border-radius: 8px; }
+  .design .input, .design .kind, .design .looks button { scroll-margin-top: 240px; }
+}

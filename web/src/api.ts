@@ -1,3 +1,4 @@
+import { language, t } from './language'
 import type { Media } from './types'
 
 export class ApiError extends Error {
@@ -12,11 +13,14 @@ export const whenSignedOut = (handler: () => void) => {
 }
 export const signedOut = () => onSignedOut()
 
+/** Every request carries these. The server answers in the language of the interface. */
+export const always = () => ({ 'X-Castwerk': '1', 'X-Castwerk-Language': language() })
+
 function explain(body: unknown, status: number): string {
   const detail = (body as { detail?: unknown } | null)?.detail
   if (typeof detail === 'string') return detail
   if (Array.isArray(detail)) return detail.map((d) => `${(d.loc ?? []).slice(1).join(' › ')}: ${d.msg}`).join('\n')
-  return `The server answered with ${status}`
+  return t('The server answered with {status}', { status })
 }
 
 export async function api<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<T> {
@@ -24,11 +28,11 @@ export async function api<T>(method: string, path: string, body?: unknown, heade
   try {
     reply = await fetch(`/api${path}`, {
       method,
-      headers: { 'X-Castwerk': '1', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+      headers: { ...always(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
   } catch {
-    throw new ApiError('Castwerk cannot be reached. Is the container running?', 0)
+    throw new ApiError(t('Castwerk cannot be reached. Is the container running?'), 0)
   }
   const data = await reply.json().catch(() => null)
   if (reply.status === 401 && path !== '/login') onSignedOut()
@@ -43,15 +47,14 @@ export const patch = <T>(path: string, body: unknown) => api<T>('PATCH', path, b
 export const del = <T>(path: string) => api<T>('DELETE', path)
 
 /** Upload with progress, which fetch cannot report. */
-export function upload(file: File, progress: (share: number) => void, stop: AbortSignal): Promise<Media> {
+export function send<T>(path: string, content: Blob, name: string, progress: (share: number) => void, stop: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest()
-    request.open('POST', `/api/media?name=${encodeURIComponent(file.name)}`)
-    request.setRequestHeader('X-Castwerk', '1')
-    request.setRequestHeader('Content-Type', 'application/octet-stream')
+    request.open('POST', `/api${path}`)
+    Object.entries({ ...always(), 'Content-Type': 'application/octet-stream', ...headers }).forEach(([key, value]) => request.setRequestHeader(key, value))
     request.upload.onprogress = (event) => event.lengthComputable && progress(event.loaded / event.total)
-    request.onerror = () => reject(new ApiError(`${file.name}: the upload was interrupted`, 0))
-    request.onabort = () => reject(new ApiError(`${file.name}: the upload was stopped`, 0))
+    request.onerror = () => reject(new ApiError(t('{name}: the upload was interrupted', { name }), 0))
+    request.onabort = () => reject(new ApiError(t('{name}: the upload was stopped', { name }), 0))
     stop.addEventListener('abort', () => request.abort())
     request.onload = () => {
       let data: unknown = null
@@ -61,9 +64,12 @@ export function upload(file: File, progress: (share: number) => void, stop: Abor
         /* explained below */
       }
       if (request.status === 401) onSignedOut()
-      if (request.status >= 200 && request.status < 300) resolve(data as Media)
+      if (request.status >= 200 && request.status < 300) resolve(data as T)
       else reject(new ApiError(explain(data, request.status), request.status))
     }
-    request.send(file)
+    request.send(content)
   })
 }
+
+export const upload = (file: File, progress: (share: number) => void, stop: AbortSignal) =>
+  send<Media>(`/media?name=${encodeURIComponent(file.name)}`, file, file.name, progress, stop)

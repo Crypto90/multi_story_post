@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import {
   siBluesky, siDiscord, siFacebook, siInstagram, siKofi, siMastodon, siPinterest, siReddit, siSnapchat, siTelegram, siThreads, siTiktok, siTwitch, siX, siYoutube,
 } from 'simple-icons'
+import { t, type Text } from './language'
 import { withScheme } from './link'
 import { shared } from './shared'
 import { useStore } from './store'
@@ -45,6 +46,7 @@ const PATHS = {
   phone: 'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm3 15h2',
   play: 'M8 5v14l11-7L8 5Z',
   out: 'M14 5h5v5m0-5-8 8M10 6H5v13h13v-5',
+  download: 'M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14',
 } as const
 export type IconName = keyof typeof PATHS
 
@@ -87,7 +89,7 @@ export function Sheet({ title, children, footer, onClose, wide, lead }: { title:
         <header>
           {lead}
           <h2 id={name} className="clip">{title}</h2>
-          <button type="button" className="btn quiet icon small" onClick={onClose} aria-label="Close"><Icon name="close" /></button>
+          <button type="button" className="btn quiet icon small" onClick={onClose} aria-label={t('Close')}><Icon name="close" /></button>
         </header>
         <div className="body">{children}</div>
         {footer && <footer>{footer}</footer>}
@@ -115,9 +117,9 @@ export const Switch = ({ label, help, checked, onChange }: { label: string; help
   </label>
 )
 
-export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (value: T) => void; label: string }) {
+export function Segmented<T extends string>({ value, options, onChange, label, pairs }: { value: T; options: [T, string][]; onChange: (value: T) => void; label: string; /** Two in a row, for long words in a narrow place */ pairs?: boolean }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className={`seg ${pairs ? 'pairs' : ''}`} role="group" aria-label={label}>
       {options.map(([key, name]) => <button type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>)}
     </div>
   )
@@ -140,15 +142,15 @@ function Answers({ id, option, values, onChange }: { id: string; option: Option;
       {rows.map((value, index) => (
         <div key={index} className="row" style={{ gap: 6 }}>
           <input
-            id={index ? undefined : id} className="input" value={value} aria-label={`Answer ${index + 1}`} placeholder={`Answer ${index + 1}`} autoComplete="off"
+            id={index ? undefined : id} className="input" value={value} aria-label={t('Answer {number}', { number: index + 1 })} placeholder={t('Answer {number}', { number: index + 1 })} autoComplete="off"
             onChange={(e) => onChange(rows.map((old, i) => (i === index ? e.target.value : old)))}
             onKeyDown={(e) => { if (e.key === 'Enter' && more && index === rows.length - 1 && value) { e.preventDefault(); add() } }}
           />
-          {rows.length > option.min_items && <button type="button" className="btn quiet icon small" aria-label={`Remove answer ${index + 1}`} onClick={() => onChange(rows.filter((_, i) => i !== index))}><Icon name="close" size={15} /></button>}
+          {rows.length > option.min_items && <button type="button" className="btn quiet icon small" aria-label={t('Remove answer {number}', { number: index + 1 })} onClick={() => onChange(rows.filter((_, i) => i !== index))}><Icon name="close" size={15} /></button>}
         </div>
       ))}
-      {more && <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={add}>Add an answer</button>}
-      <span className="help">Up to {option.max_items}, each with up to {option.max_length} characters.{option.required && ' The same for all polls of this post.'}</span>
+      {more && <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={add}>{t('Add an answer')}</button>}
+      <span className="help">{t('Up to {count}, each with up to {length} characters.', { count: option.max_items, length: option.max_length })}{option.required && ` ${t('The same for all polls of this post.')}`}</span>
     </div>
   )
 }
@@ -166,7 +168,7 @@ export function OptionFields({ options, values, onChange, secret }: { options: O
             {(id) =>
               option.kind === 'select' ? (
                 <select id={id} className="input" value={String(value)} onChange={(e) => set(option.key, e.target.value)}>
-                  {!option.choices.some((c) => c.value === String(value)) && <option value="">Choose …</option>}
+                  {!option.choices.some((c) => c.value === String(value)) && <option value="">{t('Choose …')}</option>}
                   {option.choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                 </select>
               ) : option.kind === 'answers' ? (
@@ -178,7 +180,7 @@ export function OptionFields({ options, values, onChange, secret }: { options: O
                   id={id} className="input" value={String(value)} maxLength={option.max_length || undefined} onChange={(e) => set(option.key, e.target.value)}
                   onBlur={() => option.key === 'link' && value && set(option.key, withScheme(String(value)))}
                   type={secret && /token|password|secret|key|webhook/i.test(option.key) ? 'password' : 'text'} autoComplete="off" spellCheck={!secret}
-                  placeholder={option.kind === 'tags' ? 'one, two, three' : undefined}
+                  placeholder={option.kind === 'tags' ? t('one, two, three') : undefined}
                 />
               )
             }
@@ -199,10 +201,10 @@ export function useNow(): number {
   return now
 }
 
-const STATUS: Record<TargetStatus | 'scheduled' | 'live', [string, string]> = {
+const STATUS: Record<TargetStatus | 'scheduled' | 'live', [Text, string]> = {
   draft: ['Draft', ''], live: ['Waits for your stream', ''], scheduled: ['Planned', ''], queued: ['Planned', ''], running: ['On air now', 'air'], done: ['Posted', 'ok'], failed: ['Failed', 'bad'],
   uncertain: ['Check it', 'warn'], waiting: ['Your turn', 'air'], missed: ['Missed', 'warn'], cancelled: ['Cancelled', ''],
 }
-export const Status = ({ value }: { value: TargetStatus | 'scheduled' | 'live' }) => <span className={`tag ${STATUS[value][1]}`}>{STATUS[value][0]}</span>
+export const Status = ({ value }: { value: TargetStatus | 'scheduled' | 'live' }) => <span className={`tag ${STATUS[value][1]}`}>{t(STATUS[value][0])}</span>
 
 export const Empty = ({ title, children }: { title: string; children: ReactNode }) => <div className="empty"><h2>{title}</h2>{children}</div>

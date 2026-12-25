@@ -620,6 +620,76 @@ async def test_disconnected_while_a_new_token_is_on_its_way(connected, twitch, m
 # ---------------------------------------------------------------- the posts
 
 
+def restore(desk) -> None:
+    """A backup is put in place, see backup.py. The memory in it is the one from now."""
+    live.restored(desk.db, clock.iso(desk.time))
+    desk.boot()
+
+
+async def test_a_stream_from_before_the_restore(connected, twitch):
+    """The old installation may have announced it already."""
+    desk = connected
+    desk.arm()
+    twitch.go("s1", desk.time - timedelta(minutes=10))  # nothing in the backup knows of it
+    restore(desk)
+    await desk.pass_time(60)
+    assert not desk.out and "before Castwerk was restored" in desk.watcher.public()["note"]
+    twitch.live = None
+    await desk.pass_time(10)
+    twitch.go("s2", desk.time)  # it only broke off
+    await desk.pass_time(60)
+    assert not desk.out
+    twitch.live = None
+    await desk.pass_time(20)
+    twitch.go("s3", desk.time)
+    await desk.pass_time(5)
+    assert len(desk.out) == 1
+
+
+async def test_a_message_from_before_the_restore(desk):
+    desk.arm()
+    restore(desk)
+    desk.time += timedelta(minutes=1)
+    assert not desk.watcher.announced({}, (desk.time - timedelta(minutes=3)).timestamp())
+    desk.watcher.stopped()
+    await desk.pass_time(10)
+    assert not desk.watcher.announced({})  # it only broke off
+    await desk.pass_time(10)
+    assert not desk.out
+
+
+@pytest.mark.parametrize("with_twitch", [False, True])
+async def test_a_stream_right_after_the_restore(desk, twitch, with_twitch):
+    """Somebody moves to a new computer shortly before the stream. The backup is from the last one, in the middle of it."""
+    if with_twitch:
+        await desk.watcher.connect(APP, "")
+        await desk.watcher._connecting
+    desk.arm()
+    desk.watcher.announced({})
+    if with_twitch:
+        twitch.go("s1", desk.time)
+    await desk.pass_time(30)
+    assert len(desk.out) == 1
+    twitch.live = None
+    desk.time += timedelta(hours=6)
+    restore(desk)
+    await desk.pass_time(1)
+    assert not desk.watcher.public()["live"]
+    if with_twitch:
+        twitch.go("s2", desk.time)
+    assert desk.watcher.announced({})
+    await desk.pass_time(5)
+    assert len(desk.out) == 2
+
+
+async def test_a_restore_while_a_start_waits(desk):
+    desk.arm()
+    desk.watcher.announced({})
+    restore(desk)
+    await desk.pass_time(10)
+    assert not desk.out
+
+
 async def test_only_the_next_stream(desk):
     post = desk.arm("Once: {title}", on_live="once")
     desk.watcher.fire({"title": "Hi"})

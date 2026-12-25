@@ -1,11 +1,12 @@
 import RFB from '@novnc/novnc'
 import { useCallback, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
-import { get, post, put } from './api'
+import { always, get, post, put } from './api'
+import { t, type Text } from './language'
 import { useStore } from './store'
 import type { PhoneState } from './types'
 import { Field, Icon, Switch } from './ui'
 
-const KEYS: [string, number, string][] = [['Enter', 0xff0d, 'Enter'], ['Tab', 0xff09, 'Tab'], ['Delete', 0xff08, 'Backspace']]
+const KEYS: [Text, number, string][] = [['Enter', 0xff0d, 'Enter'], ['Tab', 0xff09, 'Tab'], ['Backspace', 0xff08, 'Backspace']]
 
 /** The screen of the browser that runs inside the container. */
 export function BrowserScreen({ accountId }: { accountId: number }) {
@@ -54,18 +55,20 @@ export function BrowserScreen({ accountId }: { accountId: number }) {
         <div ref={holder} />
         {state !== 'on' && (
           <div className="cover">
-            {state === 'wait' ? 'Connecting to the browser …' : <span className="stack" style={{ justifyItems: 'center' }}>The browser window is closed.<button className="btn" onClick={() => { setState('wait'); setRound(round + 1) }}>Connect again</button></span>}
+            {state === 'wait' ? t('Connecting to the browser …') : <span className="stack" style={{ justifyItems: 'center' }}>{t('The browser window is closed.')}<button className="btn" onClick={() => { setState('wait'); setRound(round + 1) }}>{t('Connect again')}</button></span>}
           </div>
         )}
       </div>
       <form className="row wrap" onSubmit={(event) => { event.preventDefault(); paste() }}>
-        <input className="input grow" style={{ minWidth: 180 }} type="password" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} aria-label="Text to paste into the browser" placeholder="Click a field above, then paste text or a password here" />
-        <button className="btn" disabled={!text || state !== 'on'}>Insert</button>
-        {KEYS.map(([label, code, name]) => <button key={label} type="button" className="btn quiet" onClick={() => remote.current?.sendKey(code, name)}>{label}</button>)}
+        <input className="input grow" style={{ minWidth: 180 }} type="password" autoComplete="off" value={text} onChange={(e) => setText(e.target.value)} aria-label={t('Text to paste into the browser')} placeholder={t('Click a field above, then paste text or a password here')} />
+        <button className="btn" disabled={!text || state !== 'on'}>{t('Insert')}</button>
+        {KEYS.map(([label, code, name]) => <button key={label} type="button" className="btn quiet" onClick={() => remote.current?.sendKey(code, name)}>{t(label)}</button>)}
       </form>
     </div>
   )
 }
+
+const BUTTONS: [string, Text][] = [['BACK', 'Back'], ['HOME', 'Home'], ['ENTER', 'Enter']]
 
 /** The screen of the connected phone, as a picture every moment. Click to tap, drag to swipe. */
 export function PhoneScreen({ accountId = 0 }: { accountId?: number }) {
@@ -81,7 +84,7 @@ export function PhoneScreen({ accountId = 0 }: { accountId?: number }) {
     let timer = 0
     const next = async () => {
       try {
-        const reply = await fetch(`/api/phone/screen?account=${accountId}`)
+        const reply = await fetch(`/api/phone/screen?account=${accountId}`, { headers: always() })
         if (!reply.ok) throw new Error((await reply.json()).detail)
         const url = URL.createObjectURL(await reply.blob())
         if (!current) return URL.revokeObjectURL(url)
@@ -121,13 +124,13 @@ export function PhoneScreen({ accountId = 0 }: { accountId?: number }) {
     <div className="stack">
       {error && <p className="note bad">{error}</p>}
       {picture ? (
-        <img className="mirror" src={picture} alt="Screen of the phone" draggable={false}
+        <img className="mirror" src={picture} alt={t('Screen of the phone')} draggable={false}
           onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); start.current = spot(event) }} onPointerUp={release} />
-      ) : !error && <p className="muted">Waiting for the picture of the phone …</p>}
+      ) : !error && <p className="muted">{t('Waiting for the picture of the phone …')}</p>}
       <form className="row wrap" onSubmit={(event) => { event.preventDefault(); if (text) touch({ kind: 'text', text }).then((ok) => ok && setText('')) }}>
-        <input className="input grow" style={{ minWidth: 160 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Text to type on the phone" placeholder="Tap a field, then type here" />
-        <button className="btn" disabled={!text}>Type</button>
-        {[['BACK', 'Back'], ['HOME', 'Home'], ['ENTER', 'Enter']].map(([key, label]) => <button key={key} type="button" className="btn quiet" onClick={() => touch({ kind: 'key', text: key })}>{label}</button>)}
+        <input className="input grow" style={{ minWidth: 160 }} value={text} onChange={(e) => setText(e.target.value)} aria-label={t('Text to type on the phone')} placeholder={t('Tap a field, then type here')} />
+        <button className="btn" disabled={!text}>{t('Type')}</button>
+        {BUTTONS.map(([key, label]) => <button key={key} type="button" className="btn quiet" onClick={() => touch({ kind: 'key', text: key })}>{t(label)}</button>)}
       </form>
     </div>
   )
@@ -162,20 +165,20 @@ export function PhoneForm({ accountId = 0, onChange }: { accountId?: number; onC
   }
   return (
     <form className="stack" onSubmit={submit}>
-      <div className="row wrap"><PhoneTag phone={phone} />{accountId > 0 && phone && <span className="small muted">{phone.own ? 'Own phone of this account' : 'The phone from the settings'}</span>}<button type="button" className="btn quiet icon small" aria-label="Check again" onClick={refresh}><Icon name="refresh" size={16} /></button></div>
+      <div className="row wrap"><PhoneTag phone={phone} />{accountId > 0 && phone && <span className="small muted">{phone.own ? t('Own phone of this account') : t('The phone from the settings')}</span>}<button type="button" className="btn quiet icon small" aria-label={t('Check again')} onClick={refresh}><Icon name="refresh" size={16} /></button></div>
       {phone?.error && <p className="note warn">{phone.error}</p>}
-      <Field label="Address">{(id) => <input id={id} className="input" placeholder="192.168.1.20:5555" value={address ?? phone?.address ?? ''} onChange={(e) => setAddress(e.target.value)} />}</Field>
-      <Switch label="Pair first" help="Needed once for a phone with Android 11 or newer. The phone shows a second address and a code." checked={pairing} onChange={setPairing} />
+      <Field label={t('Address')}>{(id) => <input id={id} className="input" placeholder="192.168.1.20:5555" value={address ?? phone?.address ?? ''} onChange={(e) => setAddress(e.target.value)} />}</Field>
+      <Switch label={t('Pair first')} help={t('Needed once for a phone with Android 11 or newer. The phone shows a second address and a code.')} checked={pairing} onChange={setPairing} />
       {pairing && (
         <div className="side-by-side">
-          <Field label="Pairing address">{(id) => <input id={id} className="input" required placeholder="192.168.1.20:37099" value={pair.pair_address} onChange={(e) => setPair({ ...pair, pair_address: e.target.value })} />}</Field>
-          <Field label="Pairing code">{(id) => <input id={id} className="input" required inputMode="numeric" value={pair.code} onChange={(e) => setPair({ ...pair, code: e.target.value })} />}</Field>
+          <Field label={t('Pairing address')}>{(id) => <input id={id} className="input" required placeholder="192.168.1.20:37099" value={pair.pair_address} onChange={(e) => setPair({ ...pair, pair_address: e.target.value })} />}</Field>
+          <Field label={t('Pairing code')}>{(id) => <input id={id} className="input" required inputMode="numeric" value={pair.code} onChange={(e) => setPair({ ...pair, code: e.target.value })} />}</Field>
         </div>
       )}
       <div className="row wrap">
-        <button className="btn main-action" disabled={busy}>{busy ? 'Connecting …' : 'Connect'}</button>
-        {phone?.connected && <button type="button" className="btn" onClick={() => setScreen(!screen)}>{screen ? 'Hide the screen' : 'Show the screen'}</button>}
-        {accountId > 0 && phone?.own && <button type="button" className="btn quiet" disabled={busy} onClick={() => connect('')}>Use the phone from the settings</button>}
+        <button className="btn main-action" disabled={busy}>{busy ? t('Connecting …') : t('Connect')}</button>
+        {phone?.connected && <button type="button" className="btn" onClick={() => setScreen(!screen)}>{screen ? t('Hide the screen') : t('Show the screen')}</button>}
+        {accountId > 0 && phone?.own && <button type="button" className="btn quiet" disabled={busy} onClick={() => connect('')}>{t('Use the phone from the settings')}</button>}
       </div>
       {screen && phone?.connected && <PhoneScreen key={phone.address} accountId={accountId} />}
     </form>
@@ -183,6 +186,6 @@ export function PhoneForm({ accountId = 0, onChange }: { accountId?: number; onC
 }
 
 export const PhoneTag = ({ phone }: { phone: PhoneState | null }) =>
-  !phone ? <span className="tag">Checking …</span>
+  !phone ? <span className="tag">{t('Checking …')}</span>
     : phone.connected ? <span className="tag ok"><Icon name="phone" size={14} />{phone.model}, Android {phone.android}</span>
-    : <span className="tag warn">{phone.address ? 'Not reachable' : 'No phone'}</span>
+    : <span className="tag warn">{phone.address ? t('Not reachable') : t('No phone')}</span>

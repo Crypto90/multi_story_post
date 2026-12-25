@@ -1,3 +1,5 @@
+import { locale, type Text } from './language'
+
 /** All times travel as UTC. People see and enter them in the time zone chosen in the settings. */
 
 const partsOf = (date: Date, tz: string) => {
@@ -46,10 +48,10 @@ export const weekday = (day: string) => (new Date(`${day}T12:00:00Z`).getUTCDay(
 export const monday = (day: string) => addDays(day, -weekday(day))
 
 export const showDay = (day: string, style: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(undefined, { ...style, timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`))
+  new Intl.DateTimeFormat(locale(), { ...style, timeZone: 'UTC' }).format(new Date(`${day}T12:00:00Z`))
 
 export const showMoment = (moment: string, tz: string) =>
-  new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date(moment))
+  new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: tz }).format(new Date(moment))
 
 /** The time zone of this device, or nothing when the browser does not know it. */
 export const deviceZone = (): string => {
@@ -67,9 +69,13 @@ export const sameClock = (at: Date, one: string, other: string) => dayKey(at, on
 
 export const zoneName = (zone: string) => zone.replaceAll('_', ' ')
 
-export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+export const WEEKDAYS: Text[] = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 export const seconds = (value: number) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`
 
+/** "1.5", or "1,5" in German. With `digits`, there are always as many behind the point. */
+export const decimal = (value: number, digits?: number) =>
+  new Intl.NumberFormat(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits ?? 1, useGrouping: false }).format(value)
+
 export const bytes = (value: number) =>
-  value > 1e9 ? `${(value / 1e9).toFixed(1)} GB` : value > 1e6 ? `${(value / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(value / 1e3))} KB`
+  value > 1e9 ? `${decimal(value / 1e9, 1)} GB` : value > 1e6 ? `${decimal(value / 1e6, 1)} MB` : `${Math.max(1, Math.round(value / 1e3))} KB`

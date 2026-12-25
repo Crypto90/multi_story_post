@@ -55,6 +55,7 @@ PLATFORM = Platform(
         PostType(
             key="pin",
             label="Pin",
+            leaves="a draft in the Pin editor of Pinterest",
             rule=MediaRule(min_count=1, max_count=1, max_width=2160, image_mb=20, video_mb=2000, min_seconds=4, max_seconds=300, image_format="keep"),
             max_text=LIMIT,
             alt_text="all",

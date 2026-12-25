@@ -83,10 +83,11 @@ import '@fontsource-variable/bricolage-grotesque'
 import '@fontsource-variable/schibsted-grotesk'
 import * as color from '{src}/design/color'
 import * as draw from '{src}/design/draw'
+import * as language from '{src}/language'
 import * as model from '{src}/design/model'
 import * as photo from '{src}/design/photo'
 import * as type from '{src}/design/type'
-Object.assign(window, {{ ...color, ...draw, ...model, ...photo, ...type }})
+Object.assign(window, {{ ...color, ...draw, ...language, ...model, ...photo, ...type }})
 """
 # The test has its own idea of contrast, and looks at the pixels that the letters cover.
 SPY = """
@@ -97,9 +98,9 @@ window.light = (r, g, b) => {
 window.between = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
 const channels = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16))
 window.ratio = (a, b) => between(light(...channels(a)), light(...channels(b)))
-const { fillText, clearRect } = CanvasRenderingContext2D.prototype
+const { fillText, drawImage } = CanvasRenderingContext2D.prototype
 let texts = []
-CanvasRenderingContext2D.prototype.clearRect = function (...args) { texts = []; return clearRect.apply(this, args) } // a photo is drawn over the first try
+CanvasRenderingContext2D.prototype.drawImage = function (...args) { texts = []; return drawImage.apply(this, args) } // a photo is drawn over the first try
 CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
   const m = this.measureText(text), t = this.getTransform()
   const corners = [-m.actualBoundingBoxLeft, m.actualBoundingBoxRight].flatMap((dx) => [-m.actualBoundingBoxAscent, m.actualBoundingBoxDescent]
@@ -149,6 +150,8 @@ const plate = (paint) => () => {
 window.white = plate((fill) => fill('#fff'))
 window.black = plate((fill) => fill('#000'))
 window.dim = plate((fill) => fill('#445'))
+window.halves = plate((fill) => { fill('#fff', 0, 0, 800); fill('#000', 800, 0, 800) })
+window.logo = plate((fill) => fill('#c00', 500, 300, 600, 400)) // see-through around it
 window.checks = plate((fill) => { for (let x = 0; x < 40; x++) for (let y = 0; y < 25; y++) fill(['#fff', '#000', '#e33', '#3af'][(x + y) % 4], x * 40, y * 40, 40, 40) })
 """
 
@@ -256,7 +259,7 @@ async def test_every_text_can_be_read(page, look):
 
 @pytest.mark.parametrize("look", LOOKS)
 async def test_every_text_can_be_read_on_a_photo(page, look):
-    for photo in ("white", "black", "checks"):
+    for photo in ("white", "black", "checks", "logo"):
         for template in ("plan", "live", "news", "caption"):
             shown = await page.evaluate("([design, photo]) => show(design, photo)", [{**FULL, "look": look, "template": template, "color": "#ff6a3d"}, photo])
             assert shown["texts"]
@@ -272,6 +275,25 @@ async def test_a_photo_is_only_covered_as_far_as_needed(page):
     }"""
     assert await page.evaluate(left, "dim") > 0x44 * 0.8  # nearly as it was
     assert 40 < await page.evaluate(left, "white") < 130
+
+
+async def test_the_part_of_a_photo_that_is_shown(page):
+    """The photo is wider than a story: 0 shows its left end, which is white, and 100 the black one on the right."""
+    light = """async (shift) => {
+        const { canvas } = await paint({ look: 'magazine', template: 'caption', shift }, 'halves')
+        return canvas.getContext('2d').getImageData(540, 960, 1, 1).data[0]
+    }"""
+    assert await page.evaluate(light, 0) > 200 and await page.evaluate(light, 100) < 20
+
+
+@pytest.mark.parametrize("look", LOOKS)
+async def test_the_place_of_a_caption(page, look):
+    middles = []
+    for place in ("top", "middle", "bottom"):
+        shown = await page.evaluate("(design) => show(design)", {"look": look, "template": "caption", "format": "square", "place": place, "texts": {"caption": "Hallo"}})
+        [text] = shown["texts"]
+        middles.append((text["box"][1] + text["box"][3]) / 2)
+    assert middles[0] < 1080 / 3 < middles[1] < 1080 * 2 / 3 < middles[2]
 
 
 async def test_colours_follow_from_the_main_one(page):
@@ -359,9 +381,15 @@ async def test_chinese_lines_may_end_anywhere(page):
     assert shown["texts"][0]["size"] > 100  # a text without spaces is not one endless word that has to be made small
 
 
+async def test_a_line_may_end_after_a_hyphen(page):
+    texts = {"headline": "Weihnachtsspezialprogramm-Überraschungsgäste", "text": "", "small": ""}
+    shown = await page.evaluate("(design) => show(design)", {"look": "poster", "template": "news", "texts": texts})
+    assert [line["text"].lower() for line in shown["texts"]] == ["weihnachtsspezialprogramm-", "überraschungsgäste"]
+
+
 async def test_the_preview_is_the_finished_picture(page):
-    """The same pixels, PNG for flat colours and JPEG for a photo, in full size."""
-    for photo, kind in ((None, "image/png"), ("checks", "image/jpeg")):
+    """The same pixels, PNG for flat colours and JPEG for a photo, in full size. Nothing shines through a photo with see-through parts."""
+    for photo, kind in ((None, "image/png"), ("checks", "image/jpeg"), ("logo", "image/jpeg")):
         found = await page.evaluate("""async ([content, photo]) => {
             const { canvas, design } = await paint({ ...content, look: 'broadcast', format: 'portrait' }, photo)
             const file = await finish(design, photo && window[photo](), 'x')
@@ -408,10 +436,30 @@ async def test_stored_designs_are_read_with_care(page):
     assert len((await page.evaluate(largest)).encode()) < 20_000
 
 
+@pytest.mark.parametrize(("today", "week"), [("2026-12-25", "2026-12-21"), ("2026-12-26", "2026-12-28"), ("2026-12-27", "2026-12-28"), ("2026-12-28", "2026-12-28")])
+async def test_a_plan_made_at_the_weekend_is_for_the_next_week(page, today, week):
+    await page.clock.set_fixed_time(f"{today}T12:00:00Z")
+    assert await page.evaluate("() => fresh(undefined, 'UTC').week") == week
+
+
+async def test_a_german_interface_makes_german_pictures(page):
+    await page.evaluate("() => setLanguage('de')")
+    design = await page.evaluate("() => fresh(undefined, 'UTC')")
+    assert design["texts"]["heading"] == "Streamplan" and design["texts"]["headline"] == "Große Neuigkeiten"
+    assert [row["day"] for row in design["rows"]] == DAYS
+    weeks = await page.evaluate("() => ['2027-01-04', '2026-12-28'].map(weekText)")
+    assert [re.sub(r"\s+", " ", week) for week in weeks] == ["4.–10. Januar", "28. Dezember – 3. Januar"]
+    name = await page.evaluate("() => fileName({ ...fresh(undefined, 'UTC'), week: '2027-01-04', format: 'wide' }, '2026-12-31')")
+    assert name == "Streamplan 2027-01-04 Querformat.png"
+    english = json.dumps({"version": 1, "rows": [{"day": "Mon", "time": "", "what": "Zelda"}], "texts": {"heading": "Stream plan", "line": "4 – 10 January"}})
+    design = await page.evaluate("(stored) => read(stored, fresh(undefined, 'UTC'))", english)  # what stands on a picture stays
+    assert design["rows"][0]["day"] == "Mon" and design["texts"]["heading"] == "Stream plan" and design["texts"]["line"] == "4 – 10 January"
+
+
 @pytest.mark.parametrize(("change", "name"), [
     ({}, "Stream plan 2027-01-04"),  # the Monday of the week it is for
     ({"week": "2026-12-21"}, "Stream plan 2026-12-31"),  # an old plan that was changed without a new week
-    ({"format": "square"}, "Stream plan 2027-01-04 square"),
+    ({"format": "square"}, "Stream plan 2027-01-04 Square"),
     ({"template": "live"}, "Live now 2026-12-31"),
 ])
 async def test_file_names(page, change, name):
@@ -443,7 +491,7 @@ async def opened(config, interface, **options):
         await asyncio.sleep(0.02)
     base = f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
     try:
-        async with chromium(base_url=base, locale="en-GB", **options) as context:
+        async with chromium(base_url=base, **{"locale": "en-GB", **options}) as context:
             await context.add_cookies([{"name": COOKIE, "value": app_module.Sessions(app.state.db).create(), "url": base}])
             page = await context.new_page()
             page.errors = []
@@ -461,9 +509,24 @@ def words(page):
     return page.get_by_label("Heading"), page.get_by_label("What you play in row 1")
 
 
+def saved(page):
+    return page.get_by_role("dialog", name="Saved in your media")
+
+
 async def save(page) -> None:
     await page.get_by_role("button", name="Save the picture").click()
-    await expect(page.get_by_role("dialog", name="Saved in your media")).to_be_visible()
+    await expect(saved(page)).to_be_visible()
+
+
+async def leave(page) -> None:
+    await page.goto("/#/plan")
+    await expect(page.locator(".design")).to_have_count(0)
+
+
+async def add_photo(page, samples) -> None:
+    await page.goto("/#/media")
+    await page.locator(".drop input[type=file]").set_input_files(samples / "wide.jpg")
+    await expect(page.locator(".tile")).to_have_count(len(page.files()) or 1)
 
 
 async def test_from_the_plan_to_the_post_and_to_the_next_week(config, interface):
@@ -495,10 +558,10 @@ async def test_from_the_plan_to_the_post_and_to_the_next_week(config, interface)
         await expect(first).to_have_value("Zelda")
         await save(page)
         assert [(item["width"], item["height"]) for item in page.files()] == [(1080, 1920), (1080, 1350)]
-        assert page.files()[1]["name"].endswith(" portrait.png")
+        assert page.files()[1]["name"].endswith(" Portrait.png")
 
         await page.get_by_role("button", name="Use in a new post").click()
-        await expect(page.locator(".tile img")).to_have_attribute("src", "/api/media/2/thumb")
+        await expect(page.locator(".tile img")).to_have_attribute("src", re.compile("^/api/media/2/thumb"))
         await page.get_by_role("button", name="Make a picture").click()  # the way from the composer to the editor
         await expect(first).to_have_value("")  # what was saved is not offered as unsaved
 
@@ -517,10 +580,192 @@ async def test_from_the_plan_to_the_post_and_to_the_next_week(config, interface)
         assert design["rows"][0]["what"] == "Mario Kart" and design["texts"]["heading"] == "Sendeplan" and design["texts"]["line"] != old["texts"]["line"]
 
 
+async def test_a_picture_goes_back_to_where_it_was_made_for(config, interface):
+    async with opened(config, interface) as page:
+        for platform, label in (("x", "My X"), ("facebook", "My Page")):
+            page.db.insert("accounts", brand_id=1, platform=platform, label=label, created_at="2026-01-01T00:00:00Z", status="connected")
+        draft = "(key) => JSON.parse(sessionStorage.getItem(key))"
+        await page.goto("/#/plan")
+        await page.evaluate("""() => fetch('/api/posts', {
+            method: 'POST', headers: { 'X-Castwerk': '1', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: 'Friday', targets: [{ account_id: 1, post_type: 'post' }] }),
+        })""")
+
+        # Into the box of one account: nothing of it may go out on X.
+        await page.goto("/#/compose")
+        await page.locator(".pick li", has_text="My X").get_by_role("button", name="Post or thread").click()
+        await page.locator(".pick li", has_text="My Page").get_by_role("button", name="Story").click()
+        await page.get_by_role("tab", name="My Page, Story").click()
+        details = page.get_by_role("region", name="Details per account")
+        await details.get_by_label("Different images or videos here").check()
+        await details.get_by_role("button", name="Make a picture").click()
+        await words(page)[1].fill("Zelda")
+        await save(page)
+        await page.reload()  # as phones do
+        await saved(page).get_by_role("button", name="Save another format").click()
+        await save(page)
+        await saved(page).get_by_role("button", name="Use in this post").click()
+        await expect(page.get_by_role("tab", name="My Page, Story")).to_have_attribute("aria-selected", "true")
+        await expect(details.locator(".tile img")).to_have_count(2)  # both formats were made for it
+        kept = await page.evaluate(draft, "castwerk-unsaved-post")
+        assert kept["media"] == [] and [pick["options"].get("media") for pick in kept["picks"]] == [None, [1, 2]]
+
+        # Into the files of the new post.
+        await page.get_by_role("region", name="Content").get_by_role("button", name="Make a picture").click()
+        await save(page)
+        await saved(page).get_by_role("button", name="Use in this post").click()
+        await expect(page.get_by_role("region", name="Content").locator(".tile img")).to_have_attribute("src", re.compile("^/api/media/3/thumb"))
+
+        # Into a stored post, with what was typed there. The new post stays as it is.
+        await page.goto("/#/compose/1")
+        await page.get_by_label("Text", exact=True).fill("Friday at eight")
+        await page.get_by_role("button", name="Make a picture").click()
+        await save(page)
+        await saved(page).get_by_role("button", name="Use in this post").click()
+        await expect(page.locator(".tile img")).to_have_attribute("src", re.compile("^/api/media/4/thumb"))
+        await expect(page.get_by_label("Text", exact=True)).to_have_value("Friday at eight")
+        assert page.url.endswith("#/compose/1")
+        assert (await page.evaluate(draft, "castwerk-unsaved-post"))["media"] == [3]
+
+
+async def test_the_way_back_to_a_post_has_no_gaps(config, interface):
+    async with opened(config, interface) as page:
+        page.db.insert("accounts", brand_id=1, platform="x", label="My X", created_at="2026-01-01T00:00:00Z", status="connected")
+        send = """(text) => fetch(text === 'Friday' ? '/api/posts' : '/api/posts/1', {
+            method: text === 'Friday' ? 'POST' : 'PUT', headers: { 'X-Castwerk': '1', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, targets: [{ account_id: 1, post_type: 'post' }] }),
+        })"""
+        await page.goto("/#/plan")
+        await page.evaluate(send, "Friday")
+        text = page.get_by_label("Text", exact=True)
+        tiles = page.get_by_role("region", name="Content").locator(".tile img")
+
+        # The sheet was closed, the button is still there. A picture in the same format takes the place of the first one.
+        await page.goto("/#/compose/1")
+        await text.fill("My long text")
+        await page.get_by_role("button", name="Make a picture").click()
+        await save(page)
+        await page.keyboard.press("Escape")
+        await expect(page.get_by_role("button", name="Use in this post")).to_be_visible()
+        await words(page)[1].fill("Zelda")
+        await expect(page.get_by_role("button", name="Use in this post")).to_have_count(0)  # this is not saved yet
+        await save(page)
+
+        # Meanwhile somebody else has changed the post. Nothing gets lost until the user has decided.
+        await page.evaluate(send, "Their text")
+        await saved(page).get_by_role("button", name="Use in this post").click()
+        await expect(text).to_have_value("Their text")
+        await expect(tiles).to_have_count(1)
+        await page.reload()
+        await expect(text).to_have_value("Their text")
+        await page.get_by_role("button", name="Use my changes instead").click()
+        await expect(text).to_have_value("My long text")
+        await expect(tiles).to_have_count(1)
+        assert (await tiles.get_attribute("src")).startswith("/api/media/2/")
+
+        # The account it was made for is not in this post any more.
+        await page.goto("/#/compose?media=1&pick=9:story")
+        await expect(tiles).to_have_count(1)
+
+
+async def test_back_and_a_reload_show_what_was_saved(config, interface):
+    async with opened(config, interface) as page:
+        _, first = words(page)
+        await page.goto("/#/design")
+        await first.fill("Last week")
+        await save(page)
+        await page.goto("/#/media")
+        await page.locator(".tile").click()
+        await page.get_by_role("button", name="Change the picture").click()
+        await first.fill("Next week")
+        await save(page)
+        await page.reload()
+        await expect(first).to_have_value("Next week")
+        await page.get_by_role("button", name="Use in a new post").click()
+        await expect(first).to_have_count(0)
+        await page.go_back()
+        await expect(first).to_have_value("Next week")
+        await page.get_by_role("button", name="Save another format").click()
+        await save(page)
+        assert [json.loads(item["design"])["rows"][0]["what"] for item in page.files()] == ["Last week", "Next week", "Next week"]
+        await page.keyboard.press("Escape")
+        await page.reload()
+        await expect(first).to_have_value("Next week")
+        await expect(saved(page)).to_have_count(0)
+
+
+async def test_all_formats_can_be_saved_one_after_the_other(config, interface):
+    async with opened(config, interface) as page:
+        await page.goto("/#/design")
+        await page.get_by_role("button", name="Square 1:1").click()
+        await save(page)
+        for _ in range(3):
+            await page.get_by_role("button", name="Save another format").click()
+            await save(page)
+        assert [(item["width"], item["height"]) for item in page.files()] == [SIZES[form] for form in ("square", "story", "portrait", "wide")]
+        await expect(saved(page).get_by_role("button", name="Save another format")).to_have_count(0)
+        await page.keyboard.press("Escape")
+        await page.get_by_label("Heading").fill("Another plan")
+        await save(page)
+        await expect(saved(page).get_by_role("button", name="Save another format")).to_be_visible()
+
+
+async def test_unsaved_changes_of_a_saved_picture(config, interface):
+    """Each picture has its own, and one wrong click does not throw them away."""
+    async with opened(config, interface) as page:
+        _, first = words(page)
+        for name in ("One", "Two"):
+            await page.goto("/#/design")
+            await first.fill(name)
+            await save(page)
+            await leave(page)
+        note = page.get_by_text("These are the changes you have not saved yet.")
+        for button in ("Back to the saved picture", "Start over"):
+            await page.goto("/#/design/1")
+            await expect(first).to_have_value("One")
+            await expect(note).to_have_count(0)
+            await first.fill("New")
+            await page.goto("/#/design/2")
+            await expect(first).to_have_value("Two")
+            await expect(note).to_have_count(0)
+            await page.goto("/#/design/1")
+            await expect(first).to_have_value("New")
+            await expect(note).to_be_visible()
+
+            for answer in ("dismiss", "accept"):
+                page.once("dialog", lambda dialog, answer=answer: getattr(dialog, answer)())
+                await page.get_by_role("button", name=button).click()
+                await expect(first).to_have_value("New" if answer == "dismiss" else "One")
+            await expect(note).to_have_count(0)
+            await leave(page)
+
+
+async def test_leaving_while_it_saves(config, interface):
+    async with opened(config, interface) as page:
+        _, first = words(page)
+        go_on = asyncio.Event()
+
+        async def slow(route):
+            await go_on.wait()
+            await route.continue_()
+
+        await page.goto("/#/design")
+        await page.route("**/api/media?name=*", slow)
+        await first.fill("Zelda")
+        await page.get_by_role("button", name="Save the picture").click()
+        await expect(page.get_by_role("button", name="Saving …")).to_be_disabled()
+        await page.get_by_role("link", name="Planner").click()
+        await expect(first).to_have_count(0)
+        go_on.set()
+        await expect(page.locator(".toast", has_text="Saved in your media")).to_be_visible()
+        assert page.url.endswith("#/plan") and len(page.files()) == 1
+        await page.goto("/#/design")
+        await expect(first).to_have_value("")  # or it would be saved a second time
+
+
 async def test_a_photo_and_what_happens_when_it_is_deleted(config, interface, samples):
     async with opened(config, interface) as page:
-        await page.goto("/#/media")
-        await page.locator(".drop input[type=file]").set_input_files(samples / "wide.jpg")
+        await add_photo(page, samples)
         await page.locator(".tile").click()
         await page.get_by_role("button", name="Put text on it").click()
         await expect(page.get_by_role("button", name="Picture with caption")).to_have_attribute("aria-pressed", "true")
@@ -531,11 +776,108 @@ async def test_a_photo_and_what_happens_when_it_is_deleted(config, interface, sa
         assert made["mime"] == "image/jpeg" and made["name"].endswith(".jpg") and json.loads(made["design"])["picture"] == 1
 
         await page.evaluate("() => fetch('/api/media/1', { method: 'DELETE', headers: { 'X-Castwerk': '1' } })")
-        await page.goto("/#/design/2")
-        await expect(page.get_by_text("The picture in the background was deleted.")).to_be_visible()
-        await expect(page.get_by_label("Text", exact=True)).to_have_value("Hallo")
+        for _ in range(2):  # it does not count as a change of the user
+            await leave(page)
+            await page.goto("/#/design/2")
+            await expect(page.get_by_text("The picture in the background was deleted.")).to_be_visible()
+            await expect(page.get_by_label("Text", exact=True)).to_have_value("Hallo")
+            await expect(page.get_by_text("you have not saved yet")).to_have_count(0)
+            await expect(page.get_by_role("button", name="Start over")).to_have_count(0)
         await save(page)
         assert page.files()[-1]["mime"] == "image/png" and json.loads(page.files()[-1]["design"])["picture"] == 0
+
+
+async def test_a_text_on_a_photo_leaves_other_work_alone(config, interface, samples):
+    async with opened(config, interface) as page:
+        _, first = words(page)
+        await add_photo(page, samples)
+        await page.goto("/#/design")
+        await first.fill("My plan")
+        await page.goto("/#/media")
+        await page.locator(".tile").click()
+        await page.get_by_role("button", name="Put text on it").click()
+        text = page.get_by_label("Text", exact=True)
+        await text.fill("Hallo")
+        await page.reload()
+        await expect(text).to_have_value("Hallo")
+        page.once("dialog", lambda dialog: dialog.accept())
+        await page.get_by_role("button", name="Start over").click()
+        await expect(text).to_have_value("")
+        await expect(page.locator("img.behind")).to_have_attribute("src", re.compile("^/api/media/1/thumb"))
+        await page.goto("/#/design")
+        await expect(first).to_have_value("My plan")
+        await expect(page.locator("img.behind")).to_have_count(0)
+
+
+async def test_a_photo_that_does_not_load(config, interface, samples):
+    """It is not left out without a word."""
+    async with opened(config, interface) as page:
+        await add_photo(page, samples)
+        await page.route("**/api/media/1/file*", lambda route: route.abort())
+        await page.goto("/#/design?picture=1")
+        button = page.get_by_role("button", name="Save the picture")
+        side = page.get_by_role("region", name="Preview")
+        await expect(side.get_by_text("The picture in the background could not be loaded.")).to_be_visible()
+        await expect(button).to_be_disabled()
+        await side.get_by_role("button", name="Go on without it").click()
+        await expect(button).to_be_enabled()
+        await page.reload()
+        page.once("dialog", lambda dialog: dialog.accept())
+        await page.get_by_role("button", name="Start over").click()
+        await expect(side.get_by_role("button", name="Try again")).to_be_visible()
+        await page.unroute("**/api/media/1/file*")
+        await side.get_by_role("button", name="Try again").click()
+        await expect(button).to_be_enabled()
+        await save(page)
+        assert page.files()[1]["mime"] == "image/jpeg"
+
+
+async def test_a_picture_of_a_newer_version(config, interface):
+    async with opened(config, interface) as page:
+        await page.goto("/#/design")
+        await save(page)
+        page.db.update("media", 1, design='{"version":2,"template":"plan"}')
+        await leave(page)
+        await page.reload()
+        await page.goto("/#/design/1")
+        await expect(page.get_by_text("This picture cannot be changed")).to_be_visible()
+        await page.get_by_role("button", name="Put text on it").click()
+        await expect(page.get_by_role("button", name="Picture with caption")).to_have_attribute("aria-pressed", "true")
+        await expect(page.locator("img.behind")).to_have_attribute("src", re.compile("^/api/media/1/thumb"))
+
+
+async def test_the_colour_is_that_of_the_last_brand(config, interface):
+    async with opened(config, interface) as page:
+        page.db.insert("brands", name="Client", color="#00aa55", created_at="2026-01-01T00:00:00Z")
+        await page.goto("/#/plan")
+        await page.evaluate("() => localStorage.setItem('brand', '2')")  # as after a post
+        await page.goto("/#/design")
+        await expect(page.get_by_label("Main colour")).to_have_value("#00aa55")
+        await page.get_by_role("button", name="Live now").click()
+        await expect(page.get_by_label("Channel")).to_have_value("Client")
+        await leave(page)
+        await page.evaluate("() => sessionStorage.removeItem('castwerk-unsaved-design')")
+        await page.goto("/#/design?post=&pick=&brand=1")  # made for a post of the other brand
+        await expect(page.get_by_label("Main colour")).to_have_value("#7c3aed")
+
+
+async def test_in_german(config, interface):
+    async with opened(config, interface, locale="de-DE") as page:
+        await page.goto("/#/media")
+        await page.get_by_role("button", name="Bild gestalten").click()
+        await expect(page.get_by_label("Überschrift")).to_have_value("Streamplan")
+        await expect(page.get_by_label("Tag in Zeile 1")).to_have_value("Mo")
+        await page.get_by_role("button", name="Quadrat 1:1").click()
+        await page.get_by_role("button", name="Bild speichern").click()
+        await expect(page.get_by_role("button", name="In neuem Beitrag verwenden")).to_be_visible()
+        [item] = page.files()
+        assert re.fullmatch(r"Streamplan \d{4}-\d\d-\d\d Quadrat\.png", item["name"])
+
+
+async def test_older_safari_can_read_the_code(interface):
+    """Before version 16.4 it does not know a lookbehind in a regular expression, and all of Castwerk would stay blank."""
+    for file in interface.glob("assets/*.js"):
+        assert not re.search(r"\(\?<[=!]", file.read_text()), file.name
 
 
 async def test_a_lost_answer_does_not_store_the_picture_twice(config, interface):

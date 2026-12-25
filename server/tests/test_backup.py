@@ -22,6 +22,9 @@ from urllib.parse import quote
 import httpx
 import pytest
 from cryptography.fernet import Fernet
+from playwright.async_api import expect
+from test_design import WEB, interface  # noqa: F401
+from test_design import opened as browser
 
 from castwerk import app as app_module
 from castwerk import backup, clock
@@ -137,6 +140,22 @@ def sent(client, content, password: str = PASSWORD, **more):
     return client.post("/api/restore", content=content, headers={"X-Backup-Password": quote(password)}, **more)
 
 
+def decided(client, token: str):
+    return client.post("/api/restore/now", json={"token": token})
+
+
+async def restored(client, content) -> dict:
+    """Both steps. The next start has the new state."""
+    return await ok(decided(client, (await ok(sent(client, content)))["token"]))
+
+
+def signed_in(client) -> None:
+    """As a browser of its own, each time."""
+    if client.db.setting("password") is None:
+        client.db.set_setting("password", hash_password(PASSWORD))
+    client.cookies.set(COOKIE, app_module.Sessions(client.db).create())
+
+
 def rows(db: Database) -> dict:
     return {table: db.all(f"SELECT * FROM {table} ORDER BY id") for table in TABLES}
 
@@ -171,7 +190,7 @@ async def test_round_trip(source, empty, ended):
         about = await ok(sent(client, content[: 3 * backup.PIECE], params={"check": True}))
         assert (about["accounts"], about["posts"], about["media"]) == (2, 1, True) and about["size"] > 1000
         assert not leftovers(empty)
-        await ok(sent(client, content))
+        await restored(client, content)
         assert ended == [1] and client.db.all("SELECT * FROM accounts") == []  # nothing has changed until the restart
     async with opened(empty, dict(source.cookies)) as client:
         after = rows(client.db)
@@ -182,6 +201,7 @@ async def test_round_trip(source, empty, ended):
         assert not (empty.profiles_dir / "1" / "SingletonLock").is_symlink()
         assert Vault(empty.data_dir).open(after["accounts"][1]["secrets"]) == SECRETS
         assert (empty.data_dir / "selectors.json").read_text() == '{"x": {"post": "button"}}'
+        assert client.db.setting("installation") not in (source.db.setting("installation"), None)  # so no browser mixes the two up
         # Neither the old sign-in nor the key for scripts works here, but the password does.
         assert (await ok(client.get("/api/state"))) | {"language": ""} == {"setup": False, "signed_in": False, "language": ""}
         assert (await client.get("/api/posts", headers={"Authorization": f"Bearer {key}"})).status_code == 401
@@ -191,10 +211,9 @@ async def test_round_trip(source, empty, ended):
 
 
 async def test_nothing_goes_out_by_itself(source, empty):
-    source.db.set_setting("live_memory", {"seen": at(days=-1), "fired": at(days=-1), "waiting": {"due": at(), "confirm": False, "info": {}}})
     content = await made(source)
     async with opened(empty) as client:
-        await ok(sent(client, content))
+        await restored(client, content)
     async with opened(empty) as client:
         found = {row["post_type"]: row for row in client.db.all("SELECT * FROM targets")}
         assert {name: row["status"] for name, row in found.items()} == {
@@ -203,9 +222,14 @@ async def test_nothing_goes_out_by_itself(source, empty):
         assert not any(row["resume"] for row in found.values())
         assert client.db.setting("pause") is True and client.db.setting("restored")["missed"] == 3
         assert client.db.one("SELECT COUNT(*) AS n FROM log WHERE level='warning'")["n"] == 3
-        # The old installation may have announced the stream that is running right now.
-        assert client.db.setting("live_memory")["waiting"] is None and client.db.setting("live_memory")["seen"] > at(minutes=-1)
-        client.db.set_setting("pause", False)
+        assert client.db.setting("live_memory")["restored"] > at(minutes=-1)  # the rest of it is in test_live.py
+        signed_in(client)
+        await ok(client.put("/api/settings", json={"grace_minutes": 5}))
+        assert (await ok(client.get("/api/backup")))["restored"]["missed"] == 3
+        for pause in (False, True):  # the note belongs to the first pause, not to a holiday weeks later
+            await ok(client.put("/api/settings", json={"pause": pause}))
+            assert (await ok(client.get("/api/backup")))["restored"] is None
+        await ok(client.put("/api/settings", json={"pause": False}))
     async with opened(empty) as client:  # only the first start after restoring does this
         assert client.db.setting("pause") is False
 
@@ -220,7 +244,8 @@ async def test_the_old_state_is_kept_until_somebody_deletes_it(source, empty):
         (empty.media_dir / "old.jpg").write_bytes(b"old picture")
         (empty.data_dir / "secret.key").write_bytes(other)
         assert (await ok(client.get("/api/backup")))["before"] is None
-        await ok(sent(client, content))
+        client.db.insert("posts", brand_id=1, text="Mine", timezone="UTC", created_at=at(), updated_at=at())
+        await restored(client, content)
     async with opened(empty) as client:
         old = empty.data_dir / "before-restore"
         assert (old / "secret.key").read_bytes() == other and files(old / "media") == {"old.jpg": b"old picture"}
@@ -229,7 +254,7 @@ async def test_the_old_state_is_kept_until_somebody_deletes_it(source, empty):
         assert not (empty.media_dir / "old.jpg").exists() and len(client.db.all("SELECT * FROM accounts")) == 2
         await ok(client.post("/api/login", json={"password": PASSWORD}))
         overview = await ok(client.get("/api/backup"))
-        assert overview["before"] == sum(map(len, files(old).values())) > 1000 and overview["restored"]["missed"] == 3
+        assert overview["before"] == {"size": sum(map(len, files(old).values())), "accounts": 0, "posts": 1} and overview["restored"]["missed"] == 3
         await ok(client.delete("/api/backup/before"))
         assert not old.exists() and (await ok(client.get("/api/backup")))["before"] is None
 
@@ -243,12 +268,12 @@ async def test_without_pictures_and_videos(source, empty):
     original = files(source.config.media_dir)
     changed = next(iter(sorted(source.config.media_dir.iterdir())))
     changed.write_bytes(b"another file with the same name")
-    await ok(sent(source, small))
+    await restored(source, small)
     async with opened(source.config) as client:  # on the same computer they are still there
         assert [item["id"] for item in client.db.all("SELECT id FROM media")] == [2, 3]
         assert files(source.config.media_dir) == {name: data for name, data in original.items() if name != changed.name}
     async with opened(empty) as client:
-        await ok(sent(client, small))
+        await restored(client, small)
     async with opened(empty) as client:
         assert client.db.all("SELECT * FROM media") == [] and client.db.one("SELECT media FROM posts")["media"] == [1, 2]
         assert client.db.insert("media", name="new", file="new.jpg", kind="image", mime="", sha256="", created_at=at()) == 4  # never one of the old numbers
@@ -257,7 +282,7 @@ async def test_without_pictures_and_videos(source, empty):
 async def test_a_disk_without_links(source, monkeypatch):
     monkeypatch.setattr(backup.os, "link", lambda *_: (_ for _ in ()).throw(OSError(1, "Operation not permitted")))
     media = files(source.config.media_dir)
-    await ok(sent(source, await made(source, media=False)))
+    await restored(source, await made(source, media=False))
     async with opened(source.config) as client:
         assert files(source.config.media_dir) == media and len(client.db.all("SELECT id FROM media")) == 3
 
@@ -271,7 +296,7 @@ async def test_a_file_deleted_during_the_download(source, empty):
     async with opened(empty) as client:
         # Zeros take the place of the file, up to the promised size. That their end is missing must be noticed too.
         await refused(sent(client, content[: -backup.PIECE]), 422, "damaged")
-        await ok(sent(client, content))
+        await restored(client, content)
     async with opened(empty) as client:
         assert [item["id"] for item in client.db.all("SELECT id FROM media ORDER BY id")] == [1, 2] and len(files(empty.media_dir)) == 2
 
@@ -285,7 +310,7 @@ async def test_a_computer_with_a_key_of_its_own(source, empty, monkeypatch):
     own = Fernet.generate_key().decode()
     monkeypatch.setenv("CASTWERK_SECRET_KEY", own)
     async with opened(empty) as client:
-        await ok(sent(client, content))
+        await restored(client, content)
     async with opened(empty) as client:
         vault = client.app.state.vault
         assert vault.open(client.db.one("SELECT secrets FROM accounts")["secrets"]) == SECRETS
@@ -302,7 +327,7 @@ async def test_a_backup_of_a_computer_with_a_key_of_its_own(config, empty, sampl
         assert not (config.data_dir / "secret.key").exists()
     monkeypatch.delenv("CASTWERK_SECRET_KEY")
     async with opened(empty) as client:
-        await ok(sent(client, content))
+        await restored(client, content)
     async with opened(empty) as client:
         assert client.app.state.vault.open(client.db.one("SELECT secrets FROM accounts")["secrets"]) == SECRETS
 
@@ -318,6 +343,14 @@ async def test_only_with_the_password(source):
         await refused(source.post("/api/backup", json={"password": "a guess"}), 403, "password is wrong")
     await refused(source.post("/api/backup", json={"password": PASSWORD}), 429, "five minutes")
     assert leftovers(source.config) == []
+
+
+async def test_not_with_a_short_password(source):
+    """CASTWERK_PASSWORD may be short. On this page the wrong attempts are counted, but nobody counts them for a file."""
+    for password, answer in (("nine char", 422), ("ten chars!", 200)):
+        source.db.set_setting("password", hash_password(password))
+        reply = await source.post("/api/backup", json={"password": password})
+        assert reply.status_code == answer and (answer == 200 or "too short" in reply.json()["detail"])
 
 
 async def test_guesses_count_for_the_sign_in_too(source):
@@ -500,7 +533,7 @@ async def rejected(config: Config, content: bytes, status: int, words: str, pass
 
 async def test_the_crafted_files_would_work(parts, empty, ended):
     async with opened(empty) as client:
-        await ok(sent(client, packed(parts)))
+        await restored(client, packed(parts))
     assert ended == [1]
 
 
@@ -570,7 +603,7 @@ async def test_the_library_cannot_lead_out_of_its_folder(parts, empty, tmp_path)
             con.execute("INSERT INTO media(name, file, kind, mime, sha256, created_at) VALUES ('a', ?, 'image', 'image/png', '', '')", (file,))
         con.commit()
     async with opened(empty) as client:
-        await ok(sent(client, packed({**parts, "castwerk.db": (tmp_path / "parts.db").read_bytes()})))
+        await restored(client, packed({**parts, "castwerk.db": (tmp_path / "parts.db").read_bytes()}))
     async with opened(empty) as client:
         assert client.db.all("SELECT * FROM media") == []
 
@@ -591,7 +624,7 @@ async def test_backups_of_other_versions(parts, empty, tmp_path, monkeypatch):
         con.execute("INSERT INTO settings VALUES ('password', ?)", (json.dumps(hash_password(PASSWORD)),))
         con.commit()
     async with opened(empty) as client:
-        await ok(sent(client, packed({**parts, "castwerk.db": path.read_bytes()}, schema=4)))
+        await restored(client, packed({**parts, "castwerk.db": path.read_bytes()}, schema=4))
     async with opened(empty) as client:
         assert client.db.one("PRAGMA user_version")["user_version"] == len(SCHEMA)
         await ok(client.post("/api/login", json={"password": PASSWORD}))
@@ -611,12 +644,13 @@ async def test_an_empty_installation_only_under_a_local_name(source, empty):
     async with opened(empty, host="evil.example") as client:
         for more in ({}, {"params": {"check": True}}):
             await refused(sent(client, content, **more), 403, "localhost")
+        await refused(decided(client, "a guess"), 403, "localhost")
     async with opened(empty) as client:
         assert (await client.post("/api/restore", content=content, headers={"X-Castwerk": "0"})).status_code == 403
         client.db.set_setting("password", hash_password("chosen by somebody"))
         for more in ({}, {"params": {"check": True}}):
             await refused(sent(client, content, **more), 401, "sign in")
-        for method, path in (("GET", "/api/backup"), ("POST", "/api/backup"), ("GET", "/api/backup/x"), ("DELETE", "/api/backup/before")):
+        for method, path in (("GET", "/api/backup"), ("POST", "/api/backup"), ("GET", "/api/backup/x"), ("POST", "/api/backup/before"), ("DELETE", "/api/backup/before")):
             await refused(client.request(method, path), 401, "sign in")
     assert leftovers(empty) == []
 
@@ -636,8 +670,11 @@ async def test_a_password_chosen_during_the_upload(source, empty, ended):
 async def test_a_key_for_scripts_may_do_none_of_it(source, empty):
     key = (await ok(source.post("/api/keys", json={"name": "script"})))["key"]
     script = {"Authorization": f"Bearer {key}"}
-    for method, path in (("GET", "/api/backup"), ("POST", "/api/backup"), ("GET", "/api/backup/x"), ("DELETE", "/api/backup/before"), ("POST", "/api/restore")):
-        await refused(source.request(method, path, headers=script), 403, "API key cannot")
+    for method, path in (
+        ("GET", "/api/backup"), ("POST", "/api/backup"), ("GET", "/api/backup/x"), ("POST", "/api/backup/before"), ("DELETE", "/api/backup/before"),
+        ("POST", "/api/restore"), ("POST", "/api/restore/now"),
+    ):
+        await refused(source.request(method, path, headers=script, json={"token": "x"} if path.endswith("now") else None), 403, "API key cannot")
     assert "/api/restore" in OPEN_PATHS and not any(path.startswith("/api/backup") for path in OPEN_PATHS)
 
 
@@ -655,7 +692,7 @@ async def test_the_upload_goes_straight_to_the_disk(source, empty):
                 await asyncio.sleep(0)
                 seen.append(any(empty.data_dir.glob("restore-part-*/new/profiles/1/Local State")))
 
-        await ok(sent(client, upload()))
+        await restored(client, upload())
     assert not seen[0] and seen[-5]
 
 
@@ -695,11 +732,21 @@ async def test_one_after_the_other(source, empty, ended, monkeypatch):
             await asyncio.sleep(0.05)
             yield content[5000:]
 
+        signed_in(client)
         first = asyncio.create_task(sent(client, upload()))
         await entered.wait()
-        await refused(sent(client, content), 409, "already")
-        await ok(first)
-        await refused(sent(client, content), 409, "already")
+        mine = client.cookies[COOKIE]
+        signed_in(client)  # another browser
+        for more in ({}, {"params": {"check": True}}):  # it hears that before the long upload
+            await refused(sent(client, content, **more), 409, "Another browser")
+        for method in ("POST", "DELETE"):
+            await refused(client.request(method, "/api/backup/before"), 409, "already")
+        client.cookies.set(COOKIE, mine)
+        await ok(decided(client, (await ok(first))["token"]))
+        for more in ({}, {"params": {"check": True}}):
+            await refused(sent(client, content, **more), 409, "about to restart")
+        await refused(client.post("/api/backup/before"), 409, "about to restart")
+        await refused(client.delete("/api/backup/before"), 409, "already")
 
 
 async def test_a_post_may_finish_before_the_restart(ended, monkeypatch):
@@ -714,6 +761,144 @@ async def test_a_post_may_finish_before_the_restart(ended, monkeypatch):
     assert ended == [1]
 
 
+async def test_an_upload_that_falls_silent(source, empty, monkeypatch):
+    content = await made(source)
+    monkeypatch.setattr(backup, "SILENCE", 0.1)
+    async with opened(empty) as client:
+        async def upload(pause: float):
+            for start in range(0, len(content), len(content) // 4):
+                yield content[start : start + len(content) // 4]
+                await asyncio.sleep(pause)
+
+        await refused(sent(client, upload(30)), 408, "Nothing has arrived")
+        assert leftovers(empty) == []
+        await ok(sent(client, upload(0.05)))  # slow, but not dead
+
+
+async def test_a_new_upload_takes_the_place_of_the_old_one(source, empty):
+    content = await made(source)
+    async with opened(empty) as client:
+        entered = asyncio.Event()
+
+        async def dead():
+            yield content[:5000]
+            entered.set()
+            await asyncio.sleep(30)
+
+        for more in ({"params": {"check": True}}, {}):  # looking into another file is enough
+            entered.clear()
+            first = asyncio.create_task(sent(client, dead()))
+            await entered.wait()
+            found = await ok(sent(client, content, **more))
+            await refused(first, 409, "newer upload")
+        [folder] = leftovers(empty)
+        again = await ok(sent(client, content))  # also when the one before was complete
+        assert folder not in leftovers(empty) and len(leftovers(empty)) == 1
+        await refused(decided(client, found["token"]), 404, "not waiting")
+        await ok(decided(client, again["token"]))
+
+
+async def test_an_upload_that_failed_is_in_nobodys_way(source):
+    content = await made(source)
+    await refused(sent(source, content[:-1]), 422, "damaged")
+    signed_in(source)  # another browser
+    await ok(sent(source, content))
+
+
+# ---------------------------------------------------------------- the decision
+
+
+async def test_nothing_happens_without_the_decision(source, empty, ended, monkeypatch):
+    content, before = await made(source), files(source.config.data_dir)
+    about = await ok(sent(source, content))
+    assert (about["accounts"], about["posts"], about["media"]) == (2, 1, True)
+    assert not ended and [name[:13] for name in leftovers(source.config)] == ["restore-part-"]
+    monkeypatch.setattr(backup, "PATIENCE", 0.05)
+    late = await ok(sent(source, content))
+    await settled(lambda: not leftovers(source.config))  # the page was closed
+    await refused(decided(source, late["token"]), 404, "not waiting")
+    monkeypatch.undo()
+    await ok(sent(source, content))
+    backup.finish_restore(source.config)  # a restart
+    assert leftovers(source.config) == [] and {**files(source.config.data_dir), "run/lock": b""} == {**before, "run/lock": b""}
+
+
+async def test_only_who_uploaded_it_can_decide_and_only_once(source, ended):
+    token = (await ok(sent(source, await made(source))))["token"]
+    mine = source.cookies[COOKIE]
+    signed_in(source)
+    await refused(decided(source, token), 404, "not waiting")
+    source.cookies.clear()
+    await refused(decided(source, token), 401, "sign in")
+    source.cookies.set(COOKIE, mine)
+    await refused(decided(source, "a guess"), 404, "not waiting")
+    assert not ended
+    assert await ok(decided(source, token)) == {"restarts": backup.in_container(), "keeps_password": False}
+    await refused(decided(source, token), 404, "not waiting")
+    assert ended == [1]
+
+
+# ---------------------------------------------------------------- the way back
+
+
+async def test_the_way_back(source, empty, samples, ended):
+    """Somebody restores the wrong backup, and then goes back and forth."""
+    wrong = await made(source)
+    async with opened(empty) as client:
+        signed_in(client)
+        for name in ("Only here", "And this"):
+            client.db.insert("brands", name=name, created_at=at())
+        client.db.insert("accounts", brand_id=1, platform="discord", label="Mine", created_at=at())
+        client.db.insert("posts", brand_id=1, text="Meanwhile", created_at=at(), updated_at=at())
+        client.db.insert("targets", post_id=1, account_id=1, post_type="message", status="queued", due_at=at(seconds=-1))
+        key = (await ok(client.post("/api/keys", json={"name": "script"})))["key"]
+        (empty.media_dir / "own.jpg").write_bytes(b"own picture")
+        profile(empty, 7)
+        await refused(client.post("/api/backup/before"), 404, "not there any more")
+        own, first = files(empty.profiles_dir), (await ok(client.get("/api/state")))["installation"]
+        await restored(client, wrong)
+    async with opened(empty) as client:
+        assert len(client.db.all("SELECT * FROM accounts")) == 2 and not (empty.media_dir / "own.jpg").exists()
+        signed_in(client)
+        second = (await ok(client.get("/api/state")))["installation"]
+        client.db.set_setting("pause", False)
+        client.app.state.publisher._running[1] = None
+        await refused(client.post("/api/backup/before"), 409, "publishing a post")
+        client.app.state.publisher._running.clear()
+        assert set(await ok(client.post("/api/backup/before"))) == {"restarts", "keeps_password"} and ended == [1, 1]
+        assert len(client.db.all("SELECT * FROM accounts")) == 2  # nothing has changed until the restart
+    async with opened(empty, dict(client.cookies)) as client:
+        assert [brand["name"] for brand in client.db.all("SELECT name FROM brands")] == ["My brand", "Only here", "And this"]
+        assert files(empty.media_dir) == {"own.jpg": b"own picture"} and files(empty.profiles_dir) == own
+        assert leftovers(empty) == ["before-restore"] and len(files(empty.data_dir / "before-restore" / "media")) == 3
+        # What went out in the meantime is not known here, so everything is as calm as after a restore.
+        assert client.db.setting("pause") is True and client.db.setting("restored") == {"made_at": None, "missed": 1}
+        assert client.db.one("SELECT status FROM targets")["status"] == "missed" and client.db.all("SELECT * FROM sessions") == []
+        assert (await client.get("/api/posts", headers={"Authorization": f"Bearer {key}"})).status_code == 200  # the keys are those of this state
+        signed_in(client)
+        third = (await ok(client.get("/api/state")))["installation"]
+        assert first and second and third and len({first, second, third}) == 3
+        await ok(client.post("/api/backup/before"))
+    async with opened(empty) as client:
+        assert len(client.db.all("SELECT * FROM accounts")) == 2 and len(files(empty.media_dir)) == 3
+
+
+async def test_a_deleted_old_state_is_gone_at_once(source, monkeypatch):
+    """The power goes out while it is deleted. A half of it must not be offered as the way back."""
+    await restored(source, await made(source))
+    source.db.close()
+    async with opened(source.config) as client:
+        signed_in(client)
+        assert (await ok(client.get("/api/backup")))["before"]
+        monkeypatch.setattr(backup.shutil, "rmtree", lambda *_args, **_more: None)
+        await ok(client.delete("/api/backup/before"))
+        monkeypatch.undo()
+        assert (await ok(client.get("/api/backup")))["before"] is None
+        await refused(client.post("/api/backup/before"), 404, "not there any more")
+    backup.finish_restore(source.config)
+    assert leftovers(source.config) == []
+
+
 # ---------------------------------------------------------------- putting it in place
 
 
@@ -722,16 +907,22 @@ def snapshot(config: Config) -> dict[str, bytes]:
     return {name: data for name, data in kept.items() if name.split("/")[0] in backup.STATE and not name.startswith("castwerk.db")}
 
 
-async def test_interrupted_at_any_moment(source, tmp_path, monkeypatch):
+@pytest.mark.parametrize("back", [False, True])
+async def test_interrupted_at_any_moment(source, tmp_path, monkeypatch, back):
     """The power goes out before each single step. The next start must end in the new state, with the old one kept."""
     content = await made(source)
-    before = {name: data for name, data in snapshot(source.config).items() if data != b"rubbish"}
+    before, brands = {name: data for name, data in snapshot(source.config).items() if data != b"rubbish"}, 2
     source.db.insert("brands", name="After the backup", created_at=at())
     (source.config.media_dir / "later.jpg").write_bytes(b"later")
     (source.config.data_dir / "selectors.json").unlink()
     old = snapshot(source.config)
-    await ok(sent(source, content))
+    await restored(source, content)
     source.db.close()
+    if back:
+        async with opened(source.config) as client:
+            signed_in(client)
+            await ok(client.post("/api/backup/before"))
+        before, old, brands = old, before, 3
     steps = 0
 
     class PowerCut(BaseException):
@@ -766,13 +957,33 @@ async def test_interrupted_at_any_moment(source, tmp_path, monkeypatch):
         kept = files(data / "before-restore")
         assert {name: value for name, value in kept.items() if not name.startswith("castwerk.db")} == old, number
         with closing(Database(data / "castwerk.db")) as db, closing(sqlite3.connect(data / "before-restore" / "castwerk.db")) as past:
-            assert len(db.all("SELECT * FROM brands")) == 2 and db.setting("pause") and db.setting("restored")["missed"] == 3
-            assert past.execute("SELECT COUNT(*) FROM brands").fetchone() == (3,)
+            assert len(db.all("SELECT * FROM brands")) == brands and db.setting("pause") and db.setting("restored")["missed"] == 3
+            assert past.execute("SELECT COUNT(*) FROM brands").fetchone() == (5 - brands,)
         assert leftovers(config) == ["before-restore"]
         shutil.rmtree(data)
         if finished:
             break
     assert finished and number > 15
+
+
+async def test_interrupted_while_tidying_up(source, monkeypatch):
+    """Everything is in place already, and the power goes out while the rest is deleted."""
+    class PowerCut(BaseException):
+        pass
+
+    def half(folder, *_args, **_more):
+        for file in Path(folder).glob("*.json"):
+            file.unlink()
+            raise PowerCut
+
+    await restored(source, await made(source))
+    source.db.close()
+    with monkeypatch.context() as patch:
+        patch.setattr(backup.shutil, "rmtree", half)
+        with pytest.raises(PowerCut):
+            backup.finish_restore(source.config)
+    async with opened(source.config) as client:
+        assert client.db.setting("restored")["missed"] == 3 and leftovers(source.config) == ["before-restore"]
 
 
 async def test_an_interrupted_upload_leaves_the_old_state(source):
@@ -785,7 +996,7 @@ async def test_an_interrupted_upload_leaves_the_old_state(source):
 
 
 async def test_never_below_a_running_server(source):
-    await ok(sent(source, await made(source)))
+    await restored(source, await made(source))
     before = files(source.config.data_dir)
     async with source.app.router.lifespan_context(source.app):
         with pytest.raises(RuntimeError, match="already running"):
@@ -827,6 +1038,120 @@ async def test_opening_by_hand(source, tmp_path, monkeypatch, capsys):
         run(PASSWORD)
 
 
+# ---------------------------------------------------------------- the interface
+
+
+async def choose(page, content: bytes) -> None:
+    await page.goto("/#/settings")
+    await page.get_by_role("button", name="Choose a backup").click()
+    await page.get_by_label("Backup file").set_input_files({"name": "a.castwerk", "mimeType": "application/octet-stream", "buffer": content})
+    await page.get_by_label("Password of the backup").fill(PASSWORD)
+    await page.get_by_role("button", name="Next").click()
+
+
+async def pause(page, on: bool) -> None:
+    """As in another tab. This one hears of it and loads the settings and the state again."""
+    content = {"method": "PUT", "body": json.dumps({"pause": on}), "headers": {**HEADER, "Content-Type": "application/json"}}
+    await page.evaluate("(content) => fetch('/api/settings', content)", content)
+
+
+async def test_stopping_at_the_last_moment(parts, config, interface, ended, monkeypatch):  # noqa: F811
+    """Everything has arrived, only the disk is slow."""
+    go_on = threading.Event()
+    monkeypatch.setattr(backup.os, "sync", lambda: go_on.wait(10))
+    async with browser(config, interface) as page:
+        await choose(page, packed(parts))
+        await expect(page.get_by_text("API keys and the script for OBS stop working")).to_be_visible()
+        await expect(page.get_by_text("This deletes the state that is still kept")).to_have_count(0)
+        for way in ("button", "Escape"):
+            await page.get_by_role("button", name="Replace everything").click()
+            await expect(page.get_by_text("Almost done")).to_be_visible()
+            if way == "Escape":
+                page.once("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))
+                await page.keyboard.press("Escape")
+            else:
+                await page.get_by_role("button", name="Stop the upload").click()
+            go_on.set()
+            await asyncio.sleep(0.5)
+            assert not ended and not (config.data_dir / "restore-ready").exists()
+            go_on.clear()
+        go_on.set()
+        await choose(page, packed(parts))
+        await page.get_by_role("button", name="Replace everything").click()
+        await expect(page.get_by_text("The backup is complete and everything in it is fine.")).to_be_visible()
+        await settled(lambda: ended == [1])
+
+
+async def test_the_way_back_in_the_settings(parts, config, interface, ended):  # noqa: F811
+    (config.data_dir / "before-restore").mkdir()
+    (config.data_dir / "before-restore" / "castwerk.db").write_bytes(parts["castwerk.db"])
+    async with browser(config, interface) as page:
+        await choose(page, packed(parts))
+        await expect(page.get_by_text("This deletes the state that is still kept")).to_contain_text("Accounts: 0, posts: 0.")
+        await page.keyboard.press("Escape")
+        page.once("dialog", lambda dialog: asyncio.ensure_future(dialog.accept()))
+        await page.get_by_role("button", name="Bring back the kept state").click()
+        await expect(page.get_by_role("dialog", name="Bring back the kept state")).to_be_visible()
+        await settled(lambda: ended == [1])
+        page.db.run("DELETE FROM sessions")  # as after the restart
+        await expect(page.get_by_text("The kept state is back.")).to_be_visible()
+
+
+async def test_the_answer_to_the_decision_gets_lost(parts, config, interface, ended):  # noqa: F811
+    """It has arrived, so the page must not offer to try again."""
+    async def lose(route):
+        await route.fetch()
+        await route.abort()
+
+    async with browser(config, interface) as page:
+        await page.route("**/api/restore/now", lose)
+        await choose(page, packed(parts))
+        await page.get_by_role("button", name="Replace everything").click()
+        await expect(page.get_by_text("The connection broke off. Looking whether")).to_be_visible()
+        await settled(lambda: ended == [1])
+        page.db.run("DELETE FROM sessions")  # as after the restart
+        await expect(page.get_by_label("Password", exact=True)).to_be_visible()
+
+
+async def test_the_note_about_the_restore(config, interface):  # noqa: F811
+    async with browser(config, interface) as page:
+        page.db.set_setting("pause", True)
+        keys, back = "Make new ones if you used them", "The kept state was brought back."
+        for made_at, words, others in ((at(), keys, back), (None, back, keys)):
+            page.db.set_setting("restored", {"made_at": made_at, "missed": 3})
+            await page.goto("/#/plan")
+            await page.goto("/#/settings")
+            await expect(page.get_by_text(words)).to_be_visible()
+            await expect(page.get_by_text(others)).to_have_count(0)
+        for on in (False, True):  # weeks later, on the same page
+            await pause(page, on)
+            await expect(page.get_by_text("Paused.")).to_have_count(int(on))
+            await expect(page.get_by_text(back)).to_have_count(0)
+
+
+async def test_no_tab_mixes_up_two_states(config, interface, samples):  # noqa: F811
+    """The same numbers mean other posts and pictures after a restore."""
+    async with browser(config, interface) as page:
+        page.db.insert("accounts", brand_id=1, platform="discord", label="Mine", status="connected", created_at=at())
+        media = page.db.insert("media", name="a.jpg", file="a.jpg", kind="image", mime="image/jpeg", sha256="", created_at=at())
+        shutil.copy(samples / "wide.jpg", config.media_dir / "a.jpg")
+        first = page.db.setting("installation")
+        await page.goto(f"/#/compose?media={media}")
+        await page.get_by_label("Text", exact=True).fill("Not saved yet")
+        picture = page.locator(f'img[src="/api/media/{media}/thumb?{first}"]')
+        await page.goto("/#/media")
+        await expect(picture).to_be_visible()
+        await page.goto("/#/compose")
+        await expect(page.get_by_label("Text", exact=True)).to_have_value("Not saved yet")
+        page.db.set_setting("installation", "another")
+        # The tab is still open and signed in, because somebody has restored a backup in another one.
+        await pause(page, True)
+        await expect(page.get_by_label("Text", exact=True)).to_have_value("")
+        await page.goto("/#/media")
+        await expect(page.locator(f'img[src="/api/media/{media}/thumb?another"]')).to_be_visible()
+    assert [file.name for file in (WEB / "src").rglob("*.ts*") if "/api/media/" in file.read_text()] == ["installation.ts"]
+
+
 # ---------------------------------------------------------------- the real server
 
 
@@ -866,6 +1191,8 @@ def test_the_real_server_ends_itself_and_starts_with_the_backup(tmp_path, sample
             programs.append(start("second"))
             with (tmp_path / ready["name"]).open("rb") as file:
                 answer = client.post("/api/restore", content=file, headers={"X-Backup-Password": quote(PASSWORD)})
+            assert answer.status_code == 200, answer.text
+            answer = client.post("/api/restore/now", json={"token": answer.json()["token"]})
             assert answer.status_code == 200 and set(answer.json()) == {"restarts", "keeps_password"}, answer.text
             programs[-1].wait(15)  # it ends by itself
             programs.append(start("second"))

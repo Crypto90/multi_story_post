@@ -563,7 +563,7 @@ async def test_deleting_an_account(client, fake, config):
     fake.behave = slow
     post = await ok(client.post("/api/posts", json=body(account)))
     await started.wait()
-    await refused(client.delete(f"/api/accounts/{account}"), 409, "publishing")
+    await refused(client.delete(f"/api/accounts/{account}"), 409, "in use")
     go_on.set()
     await finished(client, post)
     planned = await ok(client.post("/api/posts", json=body(account, other, action="schedule", scheduled_at=at(days=1))))
@@ -1404,3 +1404,44 @@ async def test_a_script_of_the_user_knows_the_title(client):
     await ok(client.put("/api/live", json={"delay": 0, "confirm": False}))
     assert await ok(client.post("/api/live", json={"title": "From my own script"})) == {"new": True}
     await until(lambda: client.db.one("SELECT text FROM posts")["text"] == "Live: From my own script")
+
+
+async def test_a_check_and_the_people(client, fake, window):
+    """The window of an account that is being checked shows the sample, and nobody may press a button there."""
+    post = await ok(client.post("/api/posts", json=body(window.account, action="schedule", scheduled_at=at(hours=1))))
+    target, seen = post["targets"][0]["id"], []
+
+    async def hold(job):
+        seen.append(job.text)
+        if len(seen) == 1:
+            await asyncio.Event().wait()
+        job.commit()
+
+    fake.behave = hold
+    client.db.run("UPDATE accounts SET status='connected'")
+    client.app.state.browsers.sessions.clear()
+    await ok(client.post("/api/checkup", json={"account_id": window.account, "post_type": "post"}))
+    await until(lambda: seen)
+    client.app.state.browsers.sessions[window.account] = SimpleNamespace(alive=True, vnc="", processes=[], touched=0.0)
+    [account] = await ok(client.get("/api/accounts"))
+    assert (account["checking"], account["window"], account["busy"]) == (True, False, True)
+    with pytest.raises(websockets.InvalidStatus):
+        await connect(window, client.cookies[COOKIE], f"http://127.0.0.1:{window.port}")
+    client.app.state.browsers.sessions.clear()
+    fill, other = await asyncio.gather(client.post(f"/api/targets/{target}/rehearse"), client.post(f"/api/targets/{target}/cancel"))
+    assert (fill.status_code, other.status_code) == (200, 200)
+    await until(lambda: len(seen) > 1)
+    assert seen[1] == "Hello"
+    await ok(client.put("/api/settings", json={"checkup": "weekly", "checkup_day": 1}))
+    assert client.db.setting("checkup_plan")["plan"][0] == 1
+
+
+async def test_a_post_that_is_deleted_while_a_check_makes_way(client, monkeypatch):
+    account = await add_account(client)
+    post = await ok(client.post("/api/posts", json=body(account, action="schedule", scheduled_at=at(hours=1))))
+
+    async def make_way(_account):
+        await ok(client.delete(f"/api/posts/{post['id']}"))
+
+    monkeypatch.setattr(client.publisher, "make_way", make_way)
+    await refused(client.post(f"/api/targets/{post['targets'][0]['id']}/assist"), 404, "")

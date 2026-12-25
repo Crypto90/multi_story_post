@@ -44,7 +44,8 @@ SIGN_IN_ONLY = "The sign-in works. More cannot be checked here, because this goe
 NOT_STOPPED = "The driver did not stop before the last step."
 SIGNED_OUT = "This account is not connected. Sign in or renew its key, then check again."
 WINDOW = "The browser window of this account is open. Close it, then check again."
-FILLED_IN = "A post that is filled in waits for you in the window of this account. Finish it, then check again."
+YOUR_TURN = "A post of this account waits for you. Finish it, then check again."
+PHONE_TAKEN = "A post waits for you on this phone. Finish it, then check again."
 NO_TIME = "This could not be checked in time, because posts or a pause were in the way."
 BROKE_OFF = "This check broke off because of a problem in Castwerk itself."
 
@@ -79,6 +80,17 @@ class Checkup:
     def running(self) -> bool:
         return bool(self.current or self._queue)
 
+    def uses(self, account_id: int) -> bool:
+        """Its window shows the sample right now, so nobody may press a button in it."""
+        return self.current is not None and self.current.account_id == account_id and account_id in self.publisher._lent
+
+    def uses_phone(self, address: str) -> bool:
+        """The same for a phone, which several accounts can share."""
+        item = self.current
+        if item is None or not self.uses(item.account_id) or not (account := next(iter(self._accounts(item.account_id)), None)):
+            return False
+        return _method(account, item.post_type) == "phone" and self.publisher.phone.of(item.account_id).address == address
+
     def state(self) -> dict:
         found = {(row["account_id"], row["post_type"]): row for row in self.db.all("SELECT * FROM checks")}
         checks = []
@@ -89,23 +101,25 @@ class Checkup:
                 checks.append({
                     "account_id": account["id"], "post_type": kind.key, "status": row.get("status", ""), "message": tr(row.get("message", "")),
                     "hint": tr(row.get("hint", "")), "shot": row.get("shot", ""), "checked_at": row.get("checked_at"), "alone": tr(alone(platform, kind)),
+                    "sign_in_only": _through_the_app(platform, kind),
                 })
         now = self.current and {"account_id": self.current.account_id, "post_type": self.current.post_type}
         return {
             "running": self.running, "current": now, "left": len(self._queue), "waits": tr(self._waits),
-            "last_run": self.db.setting("checkup_last"), "checks": checks,
+            "last_run": self.db.setting("checkup_last"), "next_run": self._next_weekly(), "checks": checks,
         }
 
     def start(self, account_id: int | None = None, weekly: bool = False) -> bool:
         """Line up every post type whose rehearsal leaves nothing behind. Returns whether there is any."""
         self._report = [] if weekly else None
+        before = len(self._queue)
         with self.db.transaction():
             for account in self._accounts(account_id):
                 platform = DRIVERS[account["platform"]].platform
                 for kind in platform.types:
                     if not alone(platform, kind):
                         self._line_up(Item(account["id"], kind.key, weekly))
-            if account_id is None:
+            if account_id is None and len(self._queue) > before:
                 self.db.set_setting("checkup_last", clock.iso(clock.now()))
         self._changed()
         return self.running
@@ -227,7 +241,7 @@ class Checkup:
             elif item.stopped:
                 self._restore(item)
                 self.bus.send("checkup")
-            else:  # a post came first
+            elif self._accounts(item.account_id):  # a post came first
                 self._queue.append(item)
                 self._mark(item, "waiting")
                 self.bus.send("checkup")
@@ -271,11 +285,20 @@ class Checkup:
             return SIGNED_OUT
         if self.browsers.in_use(account["id"]):
             return WINDOW
-        session = self.browsers.sessions.get(account["id"])
-        if session and session.alive and self.db.one("SELECT id FROM targets WHERE account_id=? AND status='waiting' AND shot<>'' LIMIT 1", account["id"]):
-            return FILLED_IN  # a check would throw this page away
+        if self.db.one("SELECT id FROM targets WHERE account_id=? AND status='waiting' LIMIT 1", account["id"]):
+            return YOUR_TURN  # somebody is about to press the real button in this account, and must not find the sample there
+        if _method(account, item.post_type) == "phone" and self._phone_taken(account["id"]):
+            return PHONE_TAKEN
         platform = DRIVERS[account["platform"]].platform
         return self._options(account, platform, platform.type(item.post_type))[1]
+
+    def _phone_taken(self, account_id: int) -> bool:
+        phone = self.publisher.phone
+        waiting = self.db.all("SELECT t.post_type, a.* FROM targets t JOIN accounts a ON a.id=t.account_id WHERE t.status='waiting'")
+        return any(
+            row["platform"] in DRIVERS and DRIVERS[row["platform"]].platform.type(row["post_type"]) and _method(row, row["post_type"]) == "phone"
+            and phone.of(row["id"]).address == phone.of(account_id).address for row in waiting
+        )
 
     # ------------------------------------------------------------ one check
 
@@ -298,8 +321,12 @@ class Checkup:
         self.bus.send("checkup")
         try:
             job = await self._job(account, driver, kind, log)
-            if not self.publisher.free(account["id"], method):  # making the files took a while
+            # Making the files took a while, so everything is asked again.
+            account = self.db.one("SELECT * FROM accounts WHERE id=?", item.account_id)
+            if account is None or not self.publisher.free(account["id"], method):
                 return None
+            if reason := self._obstacle(item, account):
+                return {"status": "skipped", "message": reason}
             async with self.publisher.borrow(account["id"], method):
                 try:
                     await self._drive(driver, job, method)
@@ -310,8 +337,8 @@ class Checkup:
             return None
         except StopBeforeSending as stop:
             self.publisher._works(account["id"])
-            through_the_app = driver.platform.method == "browser" and method == "token"
-            result = {"status": "passed", "message": SIGN_IN_ONLY if through_the_app else PASSED, "hint": " ".join(warnings), "shot": getattr(stop, "shot", "")}
+            message = SIGN_IN_ONLY if _through_the_app(driver.platform, kind) else PASSED
+            result = {"status": "passed", "message": message, "hint": " ".join(warnings), "shot": getattr(stop, "shot", "")}
         except BrowserBusy:  # somebody opened the window a moment ago
             return {"status": "skipped", "message": WINDOW}
         except Exception as error:
@@ -417,19 +444,35 @@ class Checkup:
 
     # ------------------------------------------------------------ every week
 
-    def _start_weekly(self) -> None:
-        setting, now = self.publisher.setting, clock.now()
+    def plan(self) -> dict | None:
+        """The day and time of the weekly run, and since when they are chosen. Also called when the settings are saved."""
+        setting = self.publisher.setting
+        chosen = self.db.setting("checkup_plan")
         if setting("checkup") != "weekly":
-            if self.db.setting("checkup_plan"):
+            if chosen:
                 self.db.set_setting("checkup_plan", None)
-            return
+            return None
         plan = [setting("checkup_day"), setting("checkup_time"), setting("timezone")]
-        chosen = self.db.setting("checkup_plan") or {}
-        if chosen.get("plan") != plan:  # a time that was over before it was chosen does not count
-            chosen = {"plan": plan, "since": clock.iso(now)}
+        if not chosen or chosen["plan"] != plan:
+            chosen = {"plan": plan, "since": clock.iso(clock.now())}
             self.db.set_setting("checkup_plan", chosen)
-        moment = _last_moment(now, *plan)
-        week = f"{moment:%G-W%V}"
+        return chosen
+
+    def _next_weekly(self) -> str | None:
+        plan = self.db.setting("checkup_plan")
+        if not plan or self.publisher.setting("checkup") != "weekly":
+            return None
+        moment = _last_moment(clock.now(), *plan["plan"], weeks=1)
+        if _week(moment) == self.db.setting("checkup_week"):  # it ran in this week already, and then the day was changed
+            moment = _last_moment(clock.now(), *plan["plan"], weeks=2)
+        return clock.iso(moment)
+
+    def _start_weekly(self) -> None:
+        if not (chosen := self.plan()):
+            return
+        setting, now = self.publisher.setting, clock.now()
+        moment = _last_moment(now, *chosen["plan"])  # a time that was over before it was chosen does not count
+        week = _week(moment)
         if setting("pause") or now - moment > LATEST or clock.iso(moment) < chosen["since"] or self.db.setting("checkup_week") == week:
             return
         self.db.set_setting("checkup_week", week)  # before the first check, so that a restart does not begin again
@@ -439,9 +482,14 @@ class Checkup:
         """One message about the whole run."""
         address, wanted = self.publisher.setting("notify_url"), self.publisher.setting("notify_on")
         red = [(item, message) for item, status, message in results if status == "failed"]
+        lost: set[int] = set()
+        for item, _, message in results:  # nobody is signed in, so no post would go out there. Said once for each account
+            if message == SIGNED_OUT and item.account_id not in lost:
+                lost.add(item.account_id)
+                red.append((item, message))
         if not address or wanted == "never" or wanted == "problems" and not red:
             return
-        code, skipped = self.publisher.language(), sum(status == "skipped" for _, status, _ in results)
+        code, skipped = self.publisher.language(), sum(status == "skipped" and message != SIGNED_OUT for _, status, message in results)
         few = ("The weekly check found no problems.", "The weekly check found one problem.")
         lines = [tr(few[len(red)] if len(red) < 2 else f"The weekly check found {len(red)} problems.", code)]
         if skipped:
@@ -450,13 +498,18 @@ class Checkup:
         for item, message in red[:10]:
             if account := accounts.get(item.account_id):
                 platform = DRIVERS[account["platform"]].platform
-                lines.append(f"{account['label']} ({platform.name}), {tr(platform.type(item.post_type).label, code)}: {tr(message, code)}")
+                where = "" if message == SIGNED_OUT else f", {tr(platform.type(item.post_type).label, code)}"
+                lines.append(f"{account['label']} ({platform.name}){where}: {tr(message, code)}")
         await send_notification(address, "\n".join(lines))
 
 
 def _method(account: dict, post_type: str) -> str:
     platform = DRIVERS[account["platform"]].platform
     return platform.type(post_type).method or platform.method
+
+
+def _through_the_app(platform: Platform, kind: PostType) -> bool:
+    return platform.method == "browser" and kind.method == "token"
 
 
 def alone(platform: Platform, kind: PostType) -> str:
@@ -466,15 +519,19 @@ def alone(platform: Platform, kind: PostType) -> str:
     return f"This check leaves {kind.leaves}, so it only runs when you start it here." if kind.leaves else ""
 
 
-def _last_moment(now: datetime, weekday: int, time_of_day: str, timezone: str) -> datetime:
-    """When this weekday and time was last, on the clock of this time zone."""
+def _week(moment: datetime) -> str:
+    return f"{moment:%G-W%V}"
+
+
+def _last_moment(now: datetime, weekday: int, time_of_day: str, timezone: str, weeks: int = 0) -> datetime:
+    """When this weekday and time was last, on the clock of this time zone, or this many weeks later."""
     where = clock.zone(timezone)
     local = now.astimezone(where).replace(tzinfo=None)
     hour, minute = map(int, time_of_day.split(":"))
     moment = local.replace(hour=hour, minute=minute, second=0, microsecond=0) - timedelta(days=(local.weekday() - weekday) % 7)
     if moment.replace(tzinfo=where) > now:
         moment -= timedelta(days=7)
-    return moment.replace(tzinfo=where)
+    return (moment + timedelta(weeks=weeks)).replace(tzinfo=where)
 
 
 def _draw(path: Path, size: tuple[int, int], number: int) -> None:
@@ -527,7 +584,7 @@ def routes(checkup: Checkup) -> APIRouter:
         elif checkup.running:
             raise HTTPException(409, "a check is running already, wait for it or stop it first")
         elif not checkup.start(body.account_id):
-            raise HTTPException(409, "nothing here can be checked by itself, start the checks one by one")
+            raise HTTPException(409, "here every post type has to be started by itself: open the list and choose one")
         return checkup.state()
 
     @router.delete("/api/checkup")

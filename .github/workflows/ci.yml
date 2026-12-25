@@ -21,10 +21,11 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: pip install -r requirements.txt pytest pytest-asyncio pytest-xdist ruff && python -m playwright install --with-deps chromium
         working-directory: server
-      - run: ruff check . && python -m pytest -q -n auto
-        working-directory: server
+      # First the interface: the tests of the picture editor draw with its real code.
       - run: npm ci && npm run build
         working-directory: web
+      - run: ruff check . && python -m pytest -q -n auto
+        working-directory: server
 
   # A tag such as v0.1.0 publishes ghcr.io/<owner>/<repository> for PCs and for ARM machines such as a Raspberry Pi 5.
   image:

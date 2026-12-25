@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { post as send, put } from '../api'
 import { Dropzone, OlderFiles, pages, Tile } from '../Dropzone'
+import { fileAddress } from '../installation'
+import { t, type Text } from '../language'
 import { holdsLink, withScheme } from '../link'
 import { go } from '../route'
 import { useStore } from '../store'
+import { example, useLive } from '../stream'
 import { addDays, clockTime, dayKey, deviceZone, sameClock, showMoment, toUtc, zoneName } from '../time'
-import type { Account, Brand, Check, Media, Options, Post, PostType } from '../types'
+import type { Account, Brand, Check, LiveState, Media, Options, Post, PostType } from '../types'
 import { answersOf, Badge, Empty, Field, Icon, OptionFields, Segmented, Sheet, Switch } from '../ui'
 import { cancel, collect, useWaiting, type Upload } from '../uploads'
 
 type Pick = { account_id: number; post_type: string; options: Options }
-type When = 'schedule' | 'queue' | 'now'
+type When = 'schedule' | 'queue' | 'now' | 'live'
 type Draft = {
   brand_id: number; title: string; text: string; link: string; media: number[]; alts: Record<string, string>; picks: Pick[]
-  when: When; day: string; time: string; repeat: string; until: string
+  when: When; day: string; time: string; repeat: string; until: string; streams: 'once' | 'always'
   /** Goes with a new post, so that sending it again after a lost answer does not make a second one. */
   key: string
   /** For a stored post: the version these changes were made to. */
@@ -21,8 +24,12 @@ type Draft = {
 }
 /** Where the browser keeps what was not saved: one new post, and the changes to each stored one. */
 export const keepAs = (id: number) => (id ? `castwerk-unsaved-post-${id}` : 'castwerk-unsaved-post')
+/** Changes to an older version of the post, until somebody has decided about them. */
+const olderAs = (id: number) => `${keepAs(id)}-older`
+export const forget = (id: number) => [keepAs(id), olderAs(id)].forEach((key) => sessionStorage.removeItem(key))
+const kept = (key: string) => JSON.parse(sessionStorage.getItem(key) ?? 'null') as Draft | null
 const keyOf = (pick: Pick) => `${pick.account_id}:${pick.post_type}`
-const REPEATS = [['', 'Once'], ['daily', 'Every day'], ['weekdays', 'Monday to Friday'], ['weekly', 'Every week'], ['biweekly', 'Every two weeks'], ['monthly', 'Every month']]
+const REPEATS: [string, Text][] = [['', 'Once'], ['daily', 'Every day'], ['weekdays', 'Monday to Friday'], ['weekly', 'Every week'], ['biweekly', 'Every two weeks'], ['monthly', 'Every month']]
 
 export function Composer({ id, query }: { id: number; query: URLSearchParams }) {
   const store = useStore()
@@ -31,33 +38,38 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
 
   const keep = keepAs(id)
   const [start] = useState(() => {
-    const kept = sessionStorage.getItem(keep)
-    const unsaved = kept ? (JSON.parse(kept) as Draft) : null
-    if (existing) return { stored: fromPost(existing, tz, store.brand(existing.brand_id)), unsaved }
+    const unsaved = kept(keep)
+    if (existing) {
+      const stored = fromPost(existing, tz, store.brand(existing.brand_id))
+      const same = unsaved?.base === stored.base
+      return { stored, unsaved: same ? unsaved : null, older: same ? kept(olderAs(id)) : unsaved ?? kept(olderAs(id)) }
+    }
     const fresh: Draft = {
       brand_id: Number(localStorage.getItem('brand')) || store.brands[0]?.id || 0, title: '', text: '', link: '', media: [], alts: {}, picks: [],
-      when: 'schedule', ...soon(tz), repeat: '', until: '', key: randomKey(), base: '',
+      when: 'schedule', ...soon(tz), repeat: '', until: '', streams: 'always', key: randomKey(), base: '',
     }
-    return { stored: null, unsaved: { ...fresh, ...unsaved } }
+    return { stored: null, unsaved: { ...fresh, ...unsaved }, older: null }
   })
   const { unsaved } = start
   const [stored, setStored] = useState(start.stored)
   const [draft, setDraft] = useState<Draft>(() => {
-    if (stored) return unsaved?.base === stored.base ? unsaved : stored
+    if (stored) return unsaved ?? stored
     return { ...unsaved!, ...fromQuery(query, unsaved!) }
   })
   const [offer, setOffer] = useState(!!stored && !!unsaved)
-  const [tab, setTab] = useState('')
+  const [older, setOlder] = useState(start.older)
+  const [tab, setTab] = useState(query.get('pick') ?? '')
   const [checks, setChecks] = useState<Check[]>([])
   const [library, setLibrary] = useState(false)
   const [busy, setBusy] = useState(false)
   const waiting = useWaiting(keep)
   const box = useRef<HTMLTextAreaElement>(null)
+  const touched = useRef(false) // before somebody has clicked into the text, things are added at its end
+  const [live] = useLive()
   const details = useRef<HTMLElement>(null)
   const set = (change: Partial<Draft>) => setDraft((old) => ({ ...old, ...change }))
 
   const changed = !!stored && !!existing && existing.updated_at !== draft.base
-  const outdated = offer && unsaved?.base !== stored?.base // changes to an older version, which nobody has decided about
   const brand = store.brand(draft.brand_id) ?? store.brands[0]
   const accounts = store.accounts.filter((account) => account.brand_id === brand?.id || draft.picks.some((pick) => pick.account_id === account.id))
   const picks = draft.picks.filter((pick) => store.account(pick.account_id))
@@ -73,15 +85,20 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
 
   const asked = query.toString()
   useEffect(() => {
-    if (id || !asked) return
+    if (!asked) return
     setDraft((old) => ({ ...old, ...fromQuery(new URLSearchParams(asked), old) }))
-    history.replaceState(null, '', '#/compose') // used once, or coming back here would undo what was changed since
+    setOlder((old) => old && { ...old, ...fromQuery(new URLSearchParams(asked), old) }) // a new picture belongs into both versions
+    history.replaceState(null, '', id ? `#/compose/${id}` : '#/compose') // used once, or coming back here would undo what was changed since
   }, [asked, id])
   useEffect(() => {
     if (id && !stored) return
-    if (stored && JSON.stringify(draft) === JSON.stringify(stored)) { if (!outdated) sessionStorage.removeItem(keep) }
+    if (stored && JSON.stringify(draft) === JSON.stringify(stored)) sessionStorage.removeItem(keep)
     else sessionStorage.setItem(keep, JSON.stringify(draft))
-  }, [draft, id, keep, stored, outdated])
+  }, [draft, id, keep, stored])
+  useEffect(() => {
+    if (older) sessionStorage.setItem(olderAs(id), JSON.stringify(older))
+    else sessionStorage.removeItem(olderAs(id))
+  }, [older, id])
   useEffect(() => collect(keep, (files) => setDraft((old) => files.reduce(attach, old))), [keep])
 
   const { want } = store
@@ -92,17 +109,17 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
     if (!targets.length) return setChecks([])
     let current = true
     const timer = setTimeout(() => {
-      send<Check[]>('/check', { title: draft.title, text: draft.text, link, media: draft.media, targets })
+      send<Check[]>('/check', { title: draft.title, text: draft.text, link, media: draft.media, targets, action: draft.when })
         .then((found) => current && setChecks(found), () => {})
     }, 300)
     return () => {
       current = false
       clearTimeout(timer)
     }
-  }, [targets, draft.title, draft.text, link, draft.media, store.media])
+  }, [targets, draft.title, draft.text, link, draft.media, draft.when, store.media])
 
-  if (id && !existing) return <Empty title="This post no longer exists"><a className="btn" href="#/plan">Back to the planner</a></Empty>
-  if (!store.accounts.length) return <Empty title="Add an account first"><p>A post needs at least one place to go.</p><a className="btn main-action" href="#/accounts">Add an account</a></Empty>
+  if (id && !existing) return <Empty title={t('This post no longer exists')}><a className="btn" href="#/plan">{t('Back to the planner')}</a></Empty>
+  if (!store.accounts.length) return <Empty title={t('Add an account first')}><p>{t('A post needs at least one place to go.')}</p><a className="btn main-action" href="#/accounts">{t('Add an account')}</a></Empty>
 
   const checkOf = (pick: Pick) => checks.find((check) => check.account_id === pick.account_id && check.post_type === pick.post_type)
   const errors = picks.flatMap((pick) => (checkOf(pick)?.errors ?? []).map((error) => ({ pick, text: `${store.account(pick.account_id)?.label}: ${error}` })))
@@ -126,34 +143,41 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   const applyToSame = (pick: Pick) => {
     const platform = store.account(pick.account_id)!.platform
     set({ picks: picks.map((other) => (other.post_type === pick.post_type && store.account(other.account_id)!.platform === platform ? { ...other, options: { ...pick.options } } : other)) })
-    store.say('Copied to the other accounts')
+    store.say(t('Copied to the other accounts'))
   }
   const insert = (text: string) => {
-    const at = box.current?.selectionStart ?? draft.text.length
-    set({ text: draft.text.slice(0, at) + text + draft.text.slice(at) })
+    const at = touched.current && box.current ? box.current.selectionStart : draft.text.length
+    const [before, after] = [draft.text.slice(0, at), draft.text.slice(at)]
+    const added = (/\S$/.test(before) ? ' ' : '') + text + (/^\S/.test(after) ? ' ' : '')
+    touched.current = true
+    set({ text: before + added + after })
+    requestAnimationFrame(() => box.current?.setSelectionRange(at + added.length, at + added.length))
   }
 
+  const timed = draft.when === 'schedule' || draft.when === 'queue'
   const firstDay = draft.when === 'schedule' ? draft.day : dayKey(new Date(), tz)
   const save = async (action: 'draft' | When) => {
+    const hole = action !== 'draft' && action !== 'live' && /\{(title|game|channel|link)\}/.exec(JSON.stringify([draft.text, link, wantsTitle && draft.title, targets]))
+    if (hole && !confirm(t('Everybody will read {hole} in this post. Only a post with “When I go live” gets it filled in. Go on?', { hole: hole[0] }))) return
     setBusy(true) // until the page changes, or something typed in the meantime would be lost
     let saved: Post | undefined
     const ok = await store.act(async () => {
-      const until = draft.when !== 'now' && draft.repeat ? draft.until : ''
-      if (until && !(until >= firstDay && until.length === firstDay.length)) throw new Error('“Until” has to be after the day of the post')
+      const until = timed && draft.repeat ? draft.until : ''
+      if (until && !(until >= firstDay && until.length === firstDay.length)) throw new Error(t('“Until” has to be after the day of the post'))
       const body = {
         brand_id: brand!.id, title: draft.title, text: draft.text, link, media: draft.media, targets, action, timezone: tz,
         scheduled_at: action === 'schedule' || (action === 'draft' && draft.when === 'schedule') ? toUtc(draft.day, draft.time, tz).toISOString() : null,
-        repeat: draft.when === 'now' ? '' : draft.repeat, repeat_until: until ? toUtc(until, '23:59', tz).toISOString() : null,
+        on_live: draft.when === 'live' ? draft.streams : '', repeat: timed ? draft.repeat : '', repeat_until: until ? toUtc(until, '23:59', tz).toISOString() : null,
       }
       // The second half changes with the post. The same post sent again has the same key, a changed one counts as another post.
       const key = `${draft.key}-${fingerprint(JSON.stringify(body))}`
       saved = id ? await put<Post>(`/posts/${id}`, { ...body, base: draft.base }) : await send<Post>('/posts', body, { 'Idempotency-Key': key })
     })
     if (!ok || !saved) return setBusy(false)
-    sessionStorage.removeItem(keep)
+    forget(id)
     localStorage.setItem('brand', String(brand!.id))
     await store.reload('posts').catch(() => {}) // the live connection brings it later
-    store.say(action === 'draft' ? 'Draft saved' : action === 'now' ? (store.state.pause ? 'Saved. It goes out when you end the pause' : 'On its way') : `Planned for ${showMoment(saved.scheduled_at!, tz)}`)
+    store.say(action === 'draft' ? t('Draft saved') : action === 'now' ? (store.state.pause ? t('Saved. It goes out when you end the pause') : t('On its way')) : action === 'live' ? t('Saved. It goes out when your stream starts') : t('Planned for {moment}', { moment: showMoment(saved.scheduled_at!, tz) }))
     go(action === 'draft' || action === 'now' ? `post/${saved.id}` : 'plan')
   }
   // A description that is changed here counts for all accounts. Those that a script gave to one account stay otherwise.
@@ -180,50 +204,55 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   return (
     <>
       <div className="top">
-        <h1>{id ? 'Edit post' : 'New post'}</h1>
-        {!id && (draft.text || draft.media.length > 0 || picks.length > 0) && <button className="btn quiet" disabled={busy} onClick={reset}>Clear</button>}
+        <h1>{id ? t('Edit post') : t('New post')}</h1>
+        {!id && (draft.text || draft.media.length > 0 || picks.length > 0) && <button className="btn quiet" disabled={busy} onClick={reset}>{t('Clear')}</button>}
         {store.brands.length > 1 && (
-          <select className="input" style={{ width: 'auto' }} aria-label="Brand" value={brand?.id} disabled={busy} onChange={(e) => { picks.forEach((pick) => cancel(keep, keyOf(pick))); set({ brand_id: Number(e.target.value), picks: [] }) }}>
+          <select className="input" style={{ width: 'auto' }} aria-label={t('Brand')} value={brand?.id} disabled={busy} onChange={(e) => { picks.forEach((pick) => cancel(keep, keyOf(pick))); set({ brand_id: Number(e.target.value), picks: [] }) }}>
             {store.brands.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         )}
       </div>
 
-      {offer && stored && unsaved && (
+      {stored && older ? (
         <div className="note row wrap" role="status">
-          <span className="grow" style={{ minWidth: 220 }}>{unsaved.base === stored.base ? 'These are the changes you have not saved yet.' : 'This post was changed somewhere else in the meantime. You see the saved version, without your unsaved changes.'}</span>
-          <button type="button" className="btn small" onClick={() => { setDraft(unsaved.base === stored.base ? stored : { ...unsaved, base: stored.base }); setOffer(false) }}>{unsaved.base === stored.base ? 'Back to the saved post' : 'Use my changes instead'}</button>
-          {outdated && <button type="button" className="btn small quiet" onClick={() => setOffer(false)}>Forget them</button>}
+          <span className="grow" style={{ minWidth: 220 }}>{t('This post was changed somewhere else in the meantime. You see the saved version, without your unsaved changes.')}</span>
+          <button type="button" className="btn small" onClick={() => { setDraft({ ...older, base: stored.base }); setOlder(null); setOffer(false) }}>{t('Use my changes instead')}</button>
+          <button type="button" className="btn small quiet" onClick={() => setOlder(null)}>{t('Forget them')}</button>
+        </div>
+      ) : stored && offer && (
+        <div className="note row wrap" role="status">
+          <span className="grow" style={{ minWidth: 220 }}>{t('These are the changes you have not saved yet.')}</span>
+          <button type="button" className="btn small" onClick={() => { setDraft(stored); setOffer(false) }}>{t('Back to the saved post')}</button>
         </div>
       )}
       {changed && !busy && (
         <div className="note warn row wrap" role="status">
-          <span className="grow" style={{ minWidth: 220 }}>This post was changed somewhere else while you had it open here.</span>
-          <button type="button" className="btn small" onClick={showNewest}>Show that version</button>
-          <button type="button" className="btn small" onClick={() => set({ base: existing!.updated_at })}>Keep mine</button>
+          <span className="grow" style={{ minWidth: 220 }}>{t('This post was changed somewhere else while you had it open here.')}</span>
+          <button type="button" className="btn small" onClick={showNewest}>{t('Show that version')}</button>
+          <button type="button" className="btn small" onClick={() => set({ base: existing!.updated_at })}>{t('Keep mine')}</button>
         </div>
       )}
       <div className="compose" inert={busy}>
         <div className="stack" style={{ gap: 18 }}>
-          <section className="panel stack" aria-label="Content">
-            <Field label="Text">
-              {(field) => <textarea id={field} ref={box} className="input big" value={draft.text} onChange={(e) => set({ text: e.target.value })} placeholder="What do you want to say?" />}
+          <section className="panel stack" aria-label={t('Content')}>
+            <Field label={t('Text')}>
+              {(field) => <textarea id={field} ref={box} className="input big" onFocus={() => { touched.current = true }} value={draft.text} onChange={(e) => set({ text: e.target.value })} placeholder={t('What do you want to say?')} />}
             </Field>
             {(brand?.snippets.length ?? 0) > 0 && (
-              <div className="row wrap"><span className="label">Insert</span>{brand!.snippets.map((snippet) => <button key={snippet.id} type="button" className="btn small" title={snippet.text} onClick={() => insert(snippet.text)}>{snippet.name}</button>)}</div>
+              <div className="row wrap"><span className="label">{t('Insert')}</span>{brand!.snippets.map((snippet) => <button key={snippet.id} type="button" className="btn small" title={snippet.text} onClick={() => insert(snippet.text)}>{snippet.name}</button>)}</div>
             )}
             {draft.media.length > 0 && <MediaRow ids={draft.media} types={picks.filter((pick) => !ownMedia(pick)).map(typeOf)} alts={draft.alts} onIds={(media) => set({ media })} onAlt={describeAll} />}
-            <Dropzone post={keep}>
-              {store.media.length > 0 && <button type="button" className="btn small" onClick={() => setLibrary(true)}>From the library</button>}
+            <Dropzone post={keep} brand={brand?.id}>
+              {store.media.length > 0 && <button type="button" className="btn small" onClick={() => setLibrary(true)}>{t('From the library')}</button>}
             </Dropzone>
             <div className={wantsTitle ? 'side-by-side' : ''}>
-              {wantsTitle && <Field label="Title" help="For platforms that need one">{(field) => <input id={field} className="input" value={draft.title} maxLength={300} onChange={(e) => set({ title: e.target.value })} />}</Field>}
-              <Field label="Link" help="Optional">{(field) => <input id={field} className="input" type="url" inputMode="url" value={draft.link} placeholder="https://" onChange={(e) => set({ link: e.target.value })} onBlur={() => link !== draft.link && set({ link })} />}</Field>
+              {wantsTitle && <Field label={t('Title')} help={t('For platforms that need one')}>{(field) => <input id={field} className="input" value={draft.title} maxLength={300} onChange={(e) => set({ title: e.target.value })} />}</Field>}
+              <Field label={t('Link')} help={t('Optional')}>{(field) => <input id={field} className="input" type="url" inputMode="url" value={draft.link} placeholder="https://" onChange={(e) => set({ link: e.target.value })} onBlur={() => link !== draft.link && set({ link })} />}</Field>
             </div>
           </section>
 
-          <section className="panel flush" aria-label="Where it goes">
-            <div className="row" style={{ padding: '14px 16px 11px' }}><h2 className="grow">Where it goes</h2>{picks.length > 0 && <span className="small muted">{picks.length} selected</span>}</div>
+          <section className="panel flush" aria-label={t('Where it goes')}>
+            <div className="row" style={{ padding: '14px 16px 11px' }}><h2 className="grow">{t('Where it goes')}</h2>{picks.length > 0 && <span className="small muted">{t('{count} selected', { count: picks.length })}</span>}</div>
             <ul className="pick">
               {accounts.map((account) => {
                 const platform = store.platform(account.platform)
@@ -233,7 +262,7 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
                       <Badge platform={platform} size={30} />
                       <div style={{ minWidth: 0 }}>
                         <div className="clip" style={{ fontWeight: 600 }}>{account.label}</div>
-                        {account.status !== 'connected' && platform?.method !== 'phone' ? <a className="small" href="#/accounts">Not signed in</a> : <div className="small muted clip">{platform?.name}</div>}
+                        {account.status !== 'connected' && platform?.method !== 'phone' ? <a className="small" href="#/accounts">{t('Not signed in')}</a> : <div className="small muted clip">{platform?.name}</div>}
                       </div>
                     </div>
                     <div className="kinds">
@@ -245,12 +274,12 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
                   </li>
                 )
               })}
-              {!accounts.length && <li className="muted">This brand has no accounts yet. <a href="#/accounts">Add one</a></li>}
+              {!accounts.length && <li className="muted">{t('This brand has no accounts yet.')} <a href="#/accounts">{t('Add one')}</a></li>}
             </ul>
           </section>
 
           {active && activeAccount && activeType && (
-            <section ref={details} className="panel flush" aria-label="Details per account">
+            <section ref={details} className="panel flush" aria-label={t('Details per account')}>
               <div className="tabs" role="tablist">
                 {picks.map((pick) => {
                   const account = store.account(pick.account_id)!
@@ -258,19 +287,19 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
                   return (
                     <button key={keyOf(pick)} role="tab" aria-selected={pick === active} onClick={() => setTab(keyOf(pick))}>
                       <Badge platform={store.platform(account.platform)} size={18} />{account.label}, {typeOf(pick)?.label}
-                      {check && <span className={`dot ${check.errors.length ? 'bad' : check.notes.length ? 'warn' : ''}`} title={check.errors.length ? 'Needs a fix' : 'Fine'} />}
+                      {check && <span className={`dot ${check.errors.length ? 'bad' : check.notes.length ? 'warn' : ''}`} title={check.errors.length ? t('Needs a fix') : t('Fine')} />}
                     </button>
                   )
                 })}
               </div>
               <div className="stack" style={{ padding: 18 }}>
                 {activeCheck?.errors.map((error) => <p key={error} className="note bad">{sentence(error)}</p>)}
-                {fixed && <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={() => change(active, { ...active.options, media: fixed })}>{fixed.length === 1 ? `Only use ${store.file(fixed[0])?.name} here` : `Only use the ${fixed.length} files that fit here`}</button>}
+                {fixed && <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={() => change(active, { ...active.options, media: fixed })}>{fixed.length === 1 ? t('Only use {name} here', { name: store.file(fixed[0])?.name ?? '' }) : t('Only use the {count} files that fit here', { count: fixed.length })}</button>}
                 {activeCheck?.notes.map((note) => <p key={note} className="note">{sentence(note)}</p>)}
                 {activeType.note && <p className="small muted">{activeType.note}</p>}
                 <Tailor key={keyOf(active)} post={keep} pick={active} type={activeType} draft={draft} onChange={(options) => change(active, options)} onAlt={describeAll} platformName={activePlatform!.name} accountMode={activeAccount.options.mode as string} />
                 {picks.some((other) => other !== active && other.post_type === active.post_type && store.account(other.account_id)!.platform === activeAccount.platform) && (
-                  <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={() => applyToSame(active)}>Use these details for all {activePlatform!.name} accounts</button>
+                  <button type="button" className="btn small" style={{ justifySelf: 'start' }} onClick={() => applyToSame(active)}>{t('Use these details for all {platform} accounts', { platform: activePlatform!.name })}</button>
                 )}
               </div>
             </section>
@@ -278,37 +307,38 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
         </div>
 
         <aside className="preview-side">
-          <section className="panel stack" aria-label="When">
-            <Segmented label="When" value={draft.when} onChange={(when) => set({ when })} options={[['schedule', 'At a time'], ['queue', 'Next free slot'], ['now', 'Now']]} />
+          <section className="panel stack" aria-label={t('When')}>
+            <Segmented pairs label={t('When')} value={draft.when} onChange={(when) => set({ when })} options={[['schedule', t('At a time')], ['queue', t('Next free slot')], ['live', t('When I go live')], ['now', t('Now')]]} />
             {draft.when === 'schedule' && (
               <div className="side-by-side" style={{ gridTemplateColumns: '1.3fr 1fr' }}>
-                <Field label="Day">{(field) => <input id={field} className="input" type="date" value={draft.day} min={dayKey(new Date(), tz)} max={addDays(dayKey(new Date(), tz), 3650)} onChange={(e) => e.target.value && set({ day: e.target.value })} />}</Field>
-                <Field label="Time">{(field) => <input id={field} className="input" type="time" value={draft.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />}</Field>
+                <Field label={t('Day')}>{(field) => <input id={field} className="input" type="date" value={draft.day} min={dayKey(new Date(), tz)} max={addDays(dayKey(new Date(), tz), 3650)} onChange={(e) => e.target.value && set({ day: e.target.value })} />}</Field>
+                <Field label={t('Time')}>{(field) => <input id={field} className="input" type="time" value={draft.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />}</Field>
               </div>
             )}
-            {draft.when === 'queue' && !brand?.slots.length && <p className="note warn">{brand?.name} has no posting times yet. <a href="#/settings">Add some</a></p>}
-            {draft.when !== 'now' && (
+            {draft.when === 'queue' && !brand?.slots.length && <p className="note warn">{t('{brand} has no posting times yet.', { brand: brand?.name ?? '' })} <a href="#/settings">{t('Add some')}</a></p>}
+            {draft.when === 'live' && <WhenLive live={live} streams={draft.streams} onStreams={(streams) => set({ streams })} onInsert={insert} />}
+            {timed && (
               <div className={draft.repeat ? 'side-by-side' : ''}>
-                <Field label="Repeat">{(field) => <select id={field} className="input" value={draft.repeat} onChange={(e) => set({ repeat: e.target.value })}>{REPEATS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>}</Field>
-                {draft.repeat && <Field label="Until" help="Empty: no end">{(field) => <input id={field} className="input" type="date" value={draft.until} min={firstDay} onChange={(e) => set({ until: e.target.value })} />}</Field>}
+                <Field label={t('Repeat')}>{(field) => <select id={field} className="input" value={draft.repeat} onChange={(e) => set({ repeat: e.target.value })}>{REPEATS.map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}</select>}</Field>
+                {draft.repeat && <Field label={t('Until')} help={t('Empty: no end')}>{(field) => <input id={field} className="input" type="date" value={draft.until} min={firstDay} onChange={(e) => set({ until: e.target.value })} />}</Field>}
               </div>
             )}
-            {draft.when === 'now' && existing?.repeat && !existing.repeated && <p className="note warn">This post repeats, and posting it now ends the repeats. To keep them, press Duplicate in the planner and post the copy.</p>}
-            <Zone tz={tz} at={draft.when === 'schedule' ? toUtc(draft.day, draft.time, tz) : undefined} />
+            {draft.when === 'now' && existing?.repeat && !existing.repeated && <p className="note warn">{t('This post repeats, and posting it now ends the repeats. To keep them, press Duplicate in the planner and post the copy.')}</p>}
+            {timed && <Zone tz={tz} at={draft.when === 'schedule' ? toUtc(draft.day, draft.time, tz) : undefined} />}
             {errors.length > 0 && (
               <ul className="note bad stack tight">
                 {errors.slice(0, 3).map(({ pick, text }) => <li key={text}><button type="button" className="plain" onClick={() => { setTab(keyOf(pick)); details.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>{text}</button></li>)}
-                {errors.length > 3 && <li>and {errors.length - 3} more</li>}
+                {errors.length > 3 && <li>{t('and {count} more', { count: errors.length - 3 })}</li>}
               </ul>
             )}
             <div className="stack tight">
               <button className="btn main-action" disabled={busy || waiting || !picks.length || errors.length > 0} onClick={() => save(draft.when)}>
-                {waiting ? 'Waiting for the upload …' : draft.when === 'now' ? 'Post now' : draft.when === 'queue' ? 'Add to the queue' : 'Schedule'}
+                {waiting ? t('Waiting for the upload …') : draft.when === 'now' ? t('Post now') : draft.when === 'queue' ? t('Add to the queue') : draft.when === 'live' ? t('Wait for my stream') : t('Schedule')}
               </button>
-              <button className="btn" disabled={busy || waiting} onClick={() => save('draft')}>Save as draft</button>
+              <button className="btn" disabled={busy || waiting} onClick={() => save('draft')}>{t('Save as draft')}</button>
             </div>
           </section>
-          {active && activeType ? <Preview pick={active} type={activeType} draft={{ ...draft, link }} /> : <div className="panel muted small">Choose where the post goes to see how it will look.</div>}
+          {active && activeType ? <Preview pick={active} type={activeType} draft={{ ...draft, link }} live={draft.when === 'live' ? live : undefined} /> : <div className="panel muted small">{t('Choose where the post goes to see how it will look.')}</div>}
         </aside>
       </div>
       {library && <LibrarySheet chosen={draft.media} onClose={() => setLibrary(false)} onChange={(media) => set({ media })} />}
@@ -316,13 +346,46 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   )
 }
 
+const HOLES: [string, Text][] = [['{title}', 'Title of the stream'], ['{game}', 'Game'], ['{link}', 'Link to the channel']]
+
+/** Nothing tells Castwerk when the stream starts, so these posts would wait for ever. */
+export function NotConnected({ live }: { live?: LiveState }) {
+  if (!live || live.twitch.connected || live.heard) return null
+  return (
+    <p className="note warn">
+      {live.scripts ? t('The script for OBS has not reported anything yet. Is it chosen in OBS?') : t('Castwerk does not know yet when you are live.')} <a href="#/settings">{live.scripts ? t('Look at the settings') : t('Connect Twitch or OBS')}</a>
+    </p>
+  )
+}
+
+/** A post that waits for the stream. */
+function WhenLive({ live, streams, onStreams, onInsert }: { live?: LiveState; streams: Draft['streams']; onStreams: (streams: Draft['streams']) => void; onInsert: (text: string) => void }) {
+  return (
+    <>
+      <Field label={t('How often')} help={live && (live.delay === 0
+        ? t('It goes out as soon as Castwerk notices the start. A stream that breaks off and comes back counts as the same one.')
+        : live.delay === 1
+        ? t('It goes out about one minute after Castwerk notices the start. A stream that breaks off and comes back counts as the same one.')
+        : t('It goes out about {count} minutes after Castwerk notices the start. A stream that breaks off and comes back counts as the same one.', { count: live.delay }))}>
+        {(field) => <select id={field} className="input" value={streams} onChange={(e) => onStreams(e.target.value as Draft['streams'])}><option value="always">{t('Every time I go live')}</option><option value="once">{t('Only the next time')}</option></select>}
+      </Field>
+      <div className="stack tight">
+        <span className="label">{t('Insert into the text')}</span>
+        <div className="row wrap">{HOLES.map(([hole, label]) => <button key={hole} type="button" className="btn small" onClick={() => onInsert(hole)}>{t(label)}</button>)}</div>
+        <span className="small muted">{t('Castwerk fills them in when the stream starts. They need the connection to Twitch, without it they stay empty.')}</span>
+      </div>
+      <NotConnected live={live} />
+    </>
+  )
+}
+
 /** In which time zone the times are, more clearly when this device has another one. */
 function Zone({ tz, at }: { tz: string; at?: Date }) {
   const here = deviceZone()
-  if (!here || [new Date(), at ?? new Date()].every((moment) => sameClock(moment, here, tz))) return <p className="small muted">Times are in {zoneName(tz)}.</p>
+  if (!here || [new Date(), at ?? new Date()].every((moment) => sameClock(moment, here, tz))) return <p className="small muted">{t('Times are in {zone}.', { zone: zoneName(tz) })}</p>
   return (
     <p className="note warn">
-      Times are in {zoneName(tz)}, but this device is set to {zoneName(here)}.{at && ` That is ${showMoment(at.toISOString(), here)} on this device.`} <a href="#/settings">Change the time zone</a>
+      {t('Times are in {zone}, but this device is set to {here}.', { zone: zoneName(tz), here: zoneName(here) })}{at && ` ${t('That is {moment} on this device.', { moment: showMoment(at.toISOString(), here) })}`} <a href="#/settings">{t('Change the time zone')}</a>
     </p>
   )
 }
@@ -377,12 +440,15 @@ function fromQuery(query: URLSearchParams, old: Draft): Partial<Draft> {
   const day = query.get('day')
   const time = query.get('time')
   const brand = Number(query.get('brand'))
-  const media = Number(query.get('media'))
+  const media = (query.get('media') ?? '').split(',').map(Number).filter(Boolean)
+  const pick = old.picks.some((other) => keyOf(other) === query.get('pick')) && query.get('pick') // the files are only for this account
+  const plus = (files: number[] = []) => [...new Set([...files, ...media])]
   return {
     ...(day && /^\d{4}-\d\d-\d\d$/.test(day) ? { day, when: 'schedule' as const } : {}),
     ...(time && /^\d\d:\d\d$/.test(time) ? { time } : {}),
     ...(brand && brand !== old.brand_id ? { brand_id: brand, picks: [] } : {}),
-    ...(media && !old.media.includes(media) ? { media: [...old.media, media] } : {}),
+    ...(media.length && !pick ? { media: plus(old.media) } : {}),
+    ...(media.length && pick ? { picks: old.picks.map((other) => (keyOf(other) === pick ? { ...other, options: { ...other.options, media: plus(ownMedia(other)) } } : other)) } : {}),
   }
 }
 
@@ -397,7 +463,7 @@ function fromPost(post: Post, tz: string, brand?: Brand): Draft {
       const own = Object.fromEntries(Object.entries((alt ?? {}) as Record<string, string>).filter(([file, text]) => alts[file] !== text))
       return { account_id, post_type, options: Object.keys(own).length ? { ...options, alt: own } : options }
     }),
-    when: !at && brand?.slots.length ? 'queue' : 'schedule', ...(past ? soon(tz) : { day: dayKey(at, tz), time: clockTime(at, tz) }),
+    when: post.on_live ? 'live' : !at && brand?.slots.length ? 'queue' : 'schedule', streams: post.on_live || 'always', ...(past ? soon(tz) : { day: dayKey(at, tz), time: clockTime(at, tz) }),
     repeat: post.repeat, until: post.repeat_until ? dayKey(post.repeat_until, tz) : '', key: '', base: post.updated_at,
   }
 }
@@ -419,23 +485,23 @@ function MediaRow({ ids, types, alts, onIds, onAlt }: { ids: number[]; types: (P
           if (!item) return null
           return (
             <div key={`${id}-${index}`} className="stack tight">
-              <Tile item={item}><button type="button" className="round corner" aria-label={`Remove ${item.name}`} onClick={() => onIds(ids.filter((_, i) => i !== index))}><Icon name="close" /></button></Tile>
+              <Tile item={item}><button type="button" className="round corner" aria-label={t('Remove {name}', { name: item.name })} onClick={() => onIds(ids.filter((_, i) => i !== index))}><Icon name="close" /></button></Tile>
               <div className="row" style={{ gap: 2 }}>
-                {ids.length > 1 && <button type="button" className="btn quiet icon small" disabled={!index} aria-label="Move left" onClick={() => move(index, -1)}><Icon name="left" size={15} /></button>}
-                {item.kind !== 'document' && <button type="button" className="btn quiet small grow" style={{ padding: 0 }} title={alts[id] || `Description for people who cannot see the ${item.kind === 'image' ? 'picture' : 'video'}`} onClick={() => setDescribe(item)}>{alts[id] ? 'Alt ✓' : 'Alt text'}</button>}
-                {ids.length > 1 && <button type="button" className="btn quiet icon small" disabled={index === ids.length - 1} aria-label="Move right" onClick={() => move(index, 1)}><Icon name="right" size={15} /></button>}
+                {ids.length > 1 && <button type="button" className="btn quiet icon small" disabled={!index} aria-label={t('Move left')} onClick={() => move(index, -1)}><Icon name="left" size={15} /></button>}
+                {item.kind !== 'document' && <button type="button" className="btn quiet small grow" style={{ padding: 0 }} title={alts[id] || (item.kind === 'image' ? t('Description for people who cannot see the picture') : t('Description for people who cannot see the video'))} onClick={() => setDescribe(item)}>{alts[id] ? t('Alt ✓') : t('Alt text')}</button>}
+                {ids.length > 1 && <button type="button" className="btn quiet icon small" disabled={index === ids.length - 1} aria-label={t('Move right')} onClick={() => move(index, 1)}><Icon name="right" size={15} /></button>}
               </div>
             </div>
           )
         })}
       </div>
       {describe && (
-        <Sheet title={`Describe the ${describe.kind === 'image' ? 'picture' : 'video'}`} onClose={() => setDescribe(null)} footer={<button className="btn main-action" onClick={() => setDescribe(null)}>Done</button>}>
-          <Field label="Alt text" help="Read aloud by screen readers. Used where the platform supports it.">
+        <Sheet title={describe.kind === 'image' ? t('Describe the picture') : t('Describe the video')} onClose={() => setDescribe(null)} footer={<button className="btn main-action" onClick={() => setDescribe(null)}>{t('Done')}</button>}>
+          <Field label={t('Alt text')} help={t('Read aloud by screen readers. Used where the platform supports it.')}>
             {(field) => <textarea id={field} className="input" autoFocus maxLength={1000} value={alts[describe.id] ?? ''} onChange={(e) => onAlt({ ...alts, [describe.id]: e.target.value })} />}
           </Field>
           {types.length > 0 && !types.some((type) => type && describable(type, describe)) && (
-            <p className="note">Nothing you chose takes a description for {describe.kind === 'image' ? 'pictures' : 'videos'}, so it will be left out.</p>
+            <p className="note">{describe.kind === 'image' ? t('Nothing you chose takes a description for pictures, so it will be left out.') : t('Nothing you chose takes a description for videos, so it will be left out.')}</p>
           )}
         </Sheet>
       )}
@@ -449,7 +515,7 @@ const describable = ({ rule, alt_text }: PostType, { kind }: Media) => rule.max_
 function LibrarySheet({ chosen, onChange, onClose }: { chosen: number[]; onChange: (ids: number[]) => void; onClose: () => void }) {
   const store = useStore()
   return (
-    <Sheet title="Choose from the library" wide={860} onClose={onClose} footer={<button className="btn main-action" onClick={onClose}>Done</button>}>
+    <Sheet title={t('Choose from the library')} wide={860} onClose={onClose} footer={<button className="btn main-action" onClick={onClose}>{t('Done')}</button>}>
       <div className="tiles">
         {store.media.map((item) => <Tile key={item.id} item={item} pressed={chosen.includes(item.id)} onClick={() => onChange(chosen.includes(item.id) ? chosen.filter((id) => id !== item.id) : [...chosen, item.id])} />)}
       </div>
@@ -472,42 +538,42 @@ function Tailor({ post, pick, type, draft, onChange, onAlt, platformName, accoun
   const text = ownText ? (options.text as string) : draft.text
   const shaped = type.rule.max_count > 0 && (type.rule.min_aspect > 0 || type.rule.max_aspect > 0 || type.rule.alike)
   const mode = (options.mode as string) || accountMode || type.default_mode
-  const fields = type.options.map((option) => (option.key === 'title' ? { ...option, help: option.help || 'Empty: the title above', required: option.required && !draft.title } : option))
+  const fields = type.options.map((option) => (option.key === 'title' ? { ...option, help: option.help || t('Empty: the title above'), required: option.required && !draft.title } : option))
   return (
     <>
       <OptionFields options={fields} values={options} onChange={onChange} />
-      {(type.max_text > 0 || type.needs_text) && <Switch label="Different text here" checked={ownText} onChange={(on) => onChange(on ? { ...options, text: draft.text } : without('text'))} />}
+      {(type.max_text > 0 || type.needs_text) && <Switch label={t('Different text here')} checked={ownText} onChange={(on) => onChange(on ? { ...options, text: draft.text } : without('text'))} />}
       {ownText && (
-        <Field label={`Text for ${platformName}`} help={type.max_text ? `${text.length} of ${type.max_text} characters` : undefined}>
+        <Field label={t('Text for {platform}', { platform: platformName })} help={type.max_text ? t('{count} of {max} characters', { count: text.length, max: type.max_text }) : undefined}>
           {(field) => <textarea id={field} className="input" value={text} onChange={(e) => onChange({ ...options, text: e.target.value })} />}
         </Field>
       )}
-      {type.rule.max_count > 0 && <Switch label="Different images or videos here" checked={!!files} onChange={(on) => { cancel(post, keyOf(pick)); onChange(on ? { ...options, media: draft.media } : without('media')); if (on && store.media.length) setLibrary(true) }} />}
+      {type.rule.max_count > 0 && <Switch label={t('Different images or videos here')} checked={!!files} onChange={(on) => { cancel(post, keyOf(pick)); onChange(on ? { ...options, media: draft.media } : without('media')); if (on && store.media.length) setLibrary(true) }} />}
       {files && (
         <>
-          {files.length > 0 ? <MediaRow ids={files} types={[type]} alts={draft.alts} onIds={(media) => onChange({ ...options, media })} onAlt={onAlt} /> : <p className="note">No files here: this post goes out without images and videos.</p>}
-          <Dropzone post={post} pick={keyOf(pick)}>
-            {store.media.length > 0 && <button type="button" className="btn small" onClick={() => setLibrary(true)}>From the library</button>}
+          {files.length > 0 ? <MediaRow ids={files} types={[type]} alts={draft.alts} onIds={(media) => onChange({ ...options, media })} onAlt={onAlt} /> : <p className="note">{t('No files here: this post goes out without images and videos.')}</p>}
+          <Dropzone post={post} pick={keyOf(pick)} brand={store.account(pick.account_id)?.brand_id}>
+            {store.media.length > 0 && <button type="button" className="btn small" onClick={() => setLibrary(true)}>{t('From the library')}</button>}
           </Dropzone>
         </>
       )}
       {shaped && (
-        <Field label="If the shape does not fit">
+        <Field label={t('If the shape does not fit')}>
           {(field) => (
             <select id={field} className="input" value={(options.fit as string) || 'auto'} onChange={(e) => onChange({ ...options, fit: e.target.value })}>
-              <option value="auto">Keep everything, blur the border</option>
-              <option value="crop">Fill the frame, cut the edges</option>
-              <option value="none">Do not change my file</option>
+              <option value="auto">{t('Keep everything, blur the border')}</option>
+              <option value="crop">{t('Fill the frame, cut the edges')}</option>
+              <option value="none">{t('Do not change my file')}</option>
             </select>
           )}
         </Field>
       )}
-      <Field label="How it is sent" help={mode === 'assist' ? 'When it is time, Castwerk fills everything in and tells you. You press the button.' : 'Castwerk does everything by itself.'}>
+      <Field label={t('How it is sent')} help={mode === 'assist' ? t('When it is time, Castwerk fills everything in and tells you. You press the button.') : t('Castwerk does everything by itself.')}>
         {(field) => (
           <select id={field} className="input" value={(options.mode as string) || ''} onChange={(e) => onChange(e.target.value ? { ...options, mode: e.target.value } : without('mode'))}>
-            <option value="">As set for the account ({(accountMode || type.default_mode) === 'assist' ? 'you press the button' : 'automatic'})</option>
-            <option value="auto">Automatic</option>
-            <option value="assist">I press the button</option>
+            <option value="">{(accountMode || type.default_mode) === 'assist' ? t('As set for the account (you press the button)') : t('As set for the account (automatic)')}</option>
+            <option value="auto">{t('Automatic')}</option>
+            <option value="assist">{t('I press the button')}</option>
           </select>
         )}
       </Field>
@@ -516,44 +582,46 @@ function Tailor({ post, pick, type, draft, onChange, onAlt, platformName, accoun
   )
 }
 
-function Preview({ pick, type, draft }: { pick: Pick; type: PostType; draft: Draft }) {
+function Preview({ pick, type, draft, live }: { pick: Pick; type: PostType; draft: Draft; /** Only for a post that waits for the stream */ live?: LiveState }) {
   const store = useStore()
   const account = store.account(pick.account_id)!
   const [page, setPage] = useState(0)
   const ids = ownMedia(pick) ?? draft.media
   const files = type.rule.max_count ? ids.map((id) => store.file(id)).filter((item) => item !== undefined) : []
   const item = files[Math.min(page, files.length - 1)]
-  const text = (pick.options.text as string | undefined) ?? draft.text
-  const title = (pick.options.title as string) || draft.title
+  const written = [(pick.options.text as string | undefined) ?? draft.text, (pick.options.title as string) || draft.title, String(pick.options.question ?? ''), draft.link]
+  const [text, title, question, link] = written.map((part) => example(part, live))
   const hasTitle = type.options.some((option) => option.key === 'title')
-  const answers = type.options.some((option) => option.kind === 'answers') ? answersOf(pick.options).filter((answer) => answer.trim()) : []
+  const answers = type.options.some((option) => option.kind === 'answers') ? answersOf(pick.options).filter((answer) => answer.trim()).map((answer) => example(answer, live)) : []
+  const filled = [text, title, question, link].join() !== written.join()
   const frame = item && shape(type, item, (pick.options.fit as string) || 'auto', files[0])
   return (
-    <section className="phone" aria-label="Preview">
+    <section className="phone" aria-label={t('Preview')}>
       <div className="head">
         <Badge platform={store.platform(account.platform)} size={30} />
         <div className="grow"><div className="clip" style={{ fontWeight: 650 }}>{account.handle || account.label}</div><div className="small muted">{type.label}</div></div>
       </div>
       {item && frame && (
         <div className="frame" style={{ aspectRatio: String(frame.aspect), width: `min(100%, calc(44dvh * ${frame.aspect}))`, marginInline: 'auto' }}>
-          {frame.how === 'blur' && <img className="blur" src={`/api/media/${item.id}/thumb`} alt="" />}
+          {frame.how === 'blur' && <img className="blur" src={fileAddress(item.id, 'thumb')} alt="" />}
           {item.kind === 'video'
-            ? <video key={item.id} className={frame.how === 'crop' ? 'fill' : ''} src={`/api/media/${item.id}/file`} poster={`/api/media/${item.id}/thumb`} controls muted playsInline preload="none" />
-            : <img className={frame.how === 'crop' ? 'fill' : ''} src={`/api/media/${item.id}/${item.kind === 'document' ? 'thumb' : 'file'}`} alt="" />}
+            ? <video key={item.id} className={frame.how === 'crop' ? 'fill' : ''} src={fileAddress(item.id, 'file')} poster={fileAddress(item.id, 'thumb')} controls muted playsInline preload="none" />
+            : <img className={frame.how === 'crop' ? 'fill' : ''} src={fileAddress(item.id, item.kind === 'document' ? 'thumb' : 'file')} alt="" />}
           {item.kind === 'document' && <span className="pages">{pages(item)}</span>}
-          {frame.aspect < 0.65 && item.kind === 'image' && <div className="safe" title="Buttons of the app cover the area above and below" />}
+          {frame.aspect < 0.65 && item.kind === 'image' && <div className="safe" title={t('Buttons of the app cover the area above and below')} />}
           {files.length > 1 && <button type="button" className="pages" style={{ border: 0 }} onClick={() => setPage((page + 1) % files.length)}>{Math.min(page, files.length - 1) + 1} / {files.length}</button>}
         </div>
       )}
-      {(hasTitle && title) || ((type.max_text > 0 || type.needs_text) && text) || draft.link ? (
+      {(hasTitle && title) || ((type.max_text > 0 || type.needs_text) && text) || link ? (
         <div className="copy" style={{ paddingTop: item ? 12 : 0 }}>
           {hasTitle && title && <b style={{ display: 'block' }}>{title}</b>}
           {(type.max_text > 0 || type.needs_text) && text}
-          {draft.link && !holdsLink(text, draft.link) && <span style={{ display: 'block', color: 'var(--signal-text)' }}>{draft.link}</span>}
+          {link && !holdsLink(text, link) && <span style={{ display: 'block', color: 'var(--signal-text)' }}>{link}</span>}
         </div>
-      ) : !item && !answers.length && <div className="copy muted">Nothing to show yet.</div>}
-      {answers.length > 0 && String(pick.options.question ?? '') && <div className="copy" style={{ paddingTop: 12 }}><b>{String(pick.options.question)}</b></div>}
+      ) : !item && !answers.length && <div className="copy muted">{t('Nothing to show yet.')}</div>}
+      {answers.length > 0 && question && <div className="copy" style={{ paddingTop: 12 }}><b>{question}</b></div>}
       {answers.length > 0 && <ul className="poll">{answers.map((answer, index) => <li key={index}>{answer}</li>)}</ul>}
+      {filled && <p className="copy small muted" style={{ paddingTop: 8 }}>{t('With an example instead of your real stream')}</p>}
     </section>
   )
 }

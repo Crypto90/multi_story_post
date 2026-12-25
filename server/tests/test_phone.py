@@ -301,18 +301,22 @@ async def test_the_app_looks_different(play, config):
     assert play.job.state["committed"] == 0 and (config.shots_dir / error.value.shot).is_file()
 
 
-async def test_rehearsal_stops_in_front_of_the_button(play):
+async def test_rehearsal_stops_in_front_of_the_button(play, adb):
     screen = Screen("Create", SHARE)
     with pytest.raises(StopBeforeSending) as stop:
         await play(screen, mode="rehearse")
     assert screen.clicked == ["Create"] and stop.value.shot and play.job.state["committed"] == 0
+    assert adb.calls()[-2:] == ["shell am force-stop com.example.app", "shell input keyevent KEYCODE_HOME"]  # nobody finds it in front of the last button
+    with pytest.raises(PageChanged):
+        await play(Screen(), mode="rehearse")
+    assert adb.calls()[-1] == "shell input keyevent KEYCODE_HOME"
 
 
-async def test_assist_only_opens_the_app(play):
+async def test_assist_only_opens_the_app(play, adb):
     screen = Screen("Create", SHARE)
     with pytest.raises(StopBeforeSending):
         await play(screen, mode="assist")
-    assert not screen.clicked
+    assert not screen.clicked and "shell input keyevent KEYCODE_HOME" not in adb.calls()
 
 
 async def test_a_recipe_without_the_important_mark(play):

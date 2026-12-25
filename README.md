@@ -111,7 +111,9 @@ connected accounts with a small sample and stops before the last click. Click on
 Choose **Every week**, and it runs by itself and sends you a message when something is wrong.
 
 * Your posts always go first. While Castwerk is paused, the weekly check waits too.
-* YouTube videos and Shorts are left out, because the upload is real and leaves a private draft in YouTube Studio, and so are stories through a phone. You can start each of them with a click.
+* Some post types are left out and start with a click of their own: videos and Shorts on YouTube, Pins and blog posts on Ko-fi, because even a rehearsal
+  leaves a draft there, and stories through a phone, because they take over its screen.
+* An account in which a post waits for you is not checked until you have finished it.
 * Reddit needs a community and Pinterest a board. Castwerk takes them from your newest post there, a draft is enough.
 
 ### Posts that go out when your stream starts
@@ -160,14 +162,14 @@ videos it is small. The file is always encrypted with the password of the web in
 
 * A file keeps its password. If you change yours later, older files still need the old one, and without it nobody can open them.
 * Castwerk needs a quiet moment for it: no post is being published and no browser window is open.
-* API keys, the script for OBS, screenshots and the pairing with an Android phone are not in the file. Make them again after restoring.
+* API keys, the script for OBS, screenshots and the pairing with an Android phone are not in the file. After restoring, the old keys and the old script do not work any more, so make new ones.
 
 **To restore,** choose **I have a backup** on the first page of a new installation, or **Settings, Backup, Choose a backup** in one that you use already.
-Castwerk checks the whole file before it changes anything. Then it restarts, and you sign in with the password of the backup.
+Castwerk checks the whole file before it changes anything, and until then you can stop at any time. Then it restarts, and you sign in with the password of the backup.
 
 * **Switch off the old installation for good.** If two of them run with the same accounts, every planned post goes out twice.
 * After restoring, Castwerk is paused. Posts whose time has passed are marked as missed, because they may be online already. Look through the planner, then end the pause.
-* What was there before stays in the folder `before-restore` of the volume `castwerk-data`, until the next restore or until you delete it in the settings.
+* It was the wrong backup? **Settings, Backup, Bring back the kept state** brings back what was there before, and keeps the other one in its place. Castwerk keeps it until the next restore or until you delete it there, in the folder `before-restore` of the volume `castwerk-data`.
 
 If you set `CASTWERK_PASSWORD` in the container, that password still counts after restoring.
 
@@ -177,7 +179,7 @@ In an emergency, you can open a backup by hand. This makes a folder `opened` wit
 docker compose run --rm --entrypoint /opt/venv/bin/python -v "$PWD":/backup castwerk -m castwerk.backup open /backup/castwerk-2027-01-04.castwerk /backup/opened
 ```
 
-Forgot the password? Set `CASTWERK_PASSWORD` in the container, for example in `compose.yaml` under `environment`. This also signs out every device and deletes all API keys.
+Forgot the password? Set `CASTWERK_PASSWORD` in the container, for example in `compose.yaml` under `environment`. Take one with at least 10 characters, or Castwerk makes no backups with it. This also signs out every device and deletes all API keys.
 
 ## For developers
 

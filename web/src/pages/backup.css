@@ -1,0 +1,8 @@
+.restore { border-top: 1px solid var(--line); padding-top: 16px; }
+.restore-bar { height: 12px; accent-color: var(--signal); }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-weight: 600; }
+.input.file { padding: 6px; color: var(--muted); }
+.input.file::file-selector-button { font: inherit; font-weight: 600; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 7px; padding: 3px 10px; margin-right: 10px; cursor: pointer; }
+.step:focus { outline: none; }

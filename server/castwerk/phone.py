@@ -13,6 +13,7 @@ import re
 import secrets
 import shlex
 import shutil
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -222,7 +223,13 @@ class Phone:
         """Run the recipe of an app. See the selector files for the format of a recipe."""
         phone = self.of(job.account["id"])
         async with self._locks.setdefault(phone.address, asyncio.Lock()):
-            return await phone._publish_story(job, app)
+            try:
+                return await phone._publish_story(job, app)
+            finally:
+                if job.mode == "rehearse":  # or somebody finds this story in front of the last button and presses it
+                    with suppress(PhoneError):
+                        await phone.shell("am", "force-stop", app["package"])
+                        await phone.shell("input", "keyevent", "KEYCODE_HOME")
 
     async def _publish_story(self, job: Job, app: dict):
         from .platforms.base import DriverError, NeedsHuman, PageChanged, Result, StopBeforeSending

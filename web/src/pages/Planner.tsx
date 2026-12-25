@@ -1,10 +1,14 @@
 import { useMemo, useState, type DragEvent } from 'react'
 import { post as send } from '../api'
+import { fileAddress } from '../installation'
+import { t } from '../language'
 import { go } from '../route'
 import { useStore } from '../store'
+import { useLive } from '../stream'
 import { addDays, clockTime, dayKey, monday, showDay, showMoment, toUtc, weekday } from '../time'
 import type { Post, Target } from '../types'
 import { Badge, Empty, Icon, Segmented, Status, useNow } from '../ui'
+import { NotConnected } from './Composer'
 
 type View = 'week' | 'month' | 'list'
 const URGENT = ['waiting', 'uncertain', 'failed', 'missed']
@@ -16,7 +20,7 @@ export const openWork = (posts: Post[]): { post: Post; target: Target }[] =>
 /** A draft without a time, or with one that has passed, so that it has no place in the plan any more. */
 const stale = (post: Post, now: number) => post.state === 'draft' && (!post.scheduled_at || Date.parse(post.scheduled_at) < now)
 
-const headline = (post: Post) => post.title || post.text.trim().split('\n')[0] || (post.media.length ? 'Media without text' : 'Empty post')
+const headline = (post: Post) => post.title || post.text.trim().split('\n')[0] || (post.media.length ? t('Media without text') : t('Empty post'))
 
 export function Planner() {
   const store = useStore()
@@ -40,6 +44,14 @@ export function Planner() {
   }, [posts, tz])
   const drafts = posts.filter((post) => stale(post, now))
   const work = openWork(posts)
+  const forStream = posts.filter((post) => post.state === 'live')
+  const [live] = useLive()
+  const sendNow = () => confirm(forStream.length === 1 ? t('Send this post right now, without waiting for your stream?') : t('Send these {count} posts right now, without waiting for your stream?', { count: forStream.length }))
+    && store.act(async () => {
+      const { posts } = await send<{ posts: number }>('/live/now', { posts: forStream.map((post) => post.id) })
+      store.say(!posts ? t('It has just gone out by itself') : store.state.pause ? t('Saved. It goes out when you end the pause') : t('On its way'))
+      await store.reload('posts')
+    })
 
   const choose = (next: View) => {
     localStorage.setItem('view', next)
@@ -55,7 +67,7 @@ export function Planner() {
     const post = store.posts.find((item) => item.id === Number(event.dataTransfer.getData('text/castwerk')))
     if (!post) return
     const at = toUtc(day, time ?? (post.scheduled_at ? clockTime(post.scheduled_at, tz) : '12:00'), tz)
-    store.act(() => send(`/posts/${post.id}/move`, { scheduled_at: at.toISOString() }), `Moved to ${showMoment(at.toISOString(), tz)}`)
+    store.act(() => send(`/posts/${post.id}/move`, { scheduled_at: at.toISOString() }), t('Moved to {moment}', { moment: showMoment(at.toISOString(), tz) }))
   }
 
   const first = view === 'week' ? monday(cursor) : cursor
@@ -64,35 +76,35 @@ export function Planner() {
 
   if (!store.accounts.length && !store.posts.length)
     return (
-      <Empty title="Connect your first account">
-        <p>Sign in to your platforms once. After that you write a post here, choose where it goes and when, and Castwerk publishes it.</p>
-        <a className="btn main-action" href="#/accounts">Add an account</a>
+      <Empty title={t('Connect your first account')}>
+        <p>{t('Sign in to your platforms once. After that you write a post here, choose where it goes and when, and Castwerk publishes it.')}</p>
+        <a className="btn main-action" href="#/accounts">{t('Add an account')}</a>
       </Empty>
     )
 
   return (
     <>
       <div className="top">
-        <h1>{view === 'list' ? 'Planner' : range}</h1>
+        <h1>{view === 'list' ? t('Planner') : range}</h1>
         {store.brands.length > 1 && (
-          <select className="input" style={{ width: 'auto' }} aria-label="Brand" value={brandId} onChange={(e) => setBrandId(Number(e.target.value))}>
-            <option value={0}>All brands</option>
+          <select className="input" style={{ width: 'auto' }} aria-label={t('Brand')} value={brandId} onChange={(e) => setBrandId(Number(e.target.value))}>
+            <option value={0}>{t('All brands')}</option>
             {store.brands.map((brand) => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
           </select>
         )}
         {view !== 'list' && (
           <div className="row" style={{ gap: 4 }}>
-            <button className="btn icon" aria-label="Earlier" onClick={() => step(-1)}><Icon name="left" /></button>
-            <button className="btn" onClick={() => setCursor(today)}>Today</button>
-            <button className="btn icon" aria-label="Later" onClick={() => step(1)}><Icon name="right" /></button>
+            <button className="btn icon" aria-label={t('Earlier')} onClick={() => step(-1)}><Icon name="left" /></button>
+            <button className="btn" onClick={() => setCursor(today)}>{t('Today')}</button>
+            <button className="btn icon" aria-label={t('Later')} onClick={() => step(1)}><Icon name="right" /></button>
           </div>
         )}
-        <Segmented label="View" value={view} onChange={choose} options={[['week', 'Week'], ['month', 'Month'], ['list', 'List']]} />
-        <a className="btn main-action in-nav" href="#/compose"><Icon name="plus" />New post</a>
+        <Segmented label={t('View')} value={view} onChange={choose} options={[['week', t('Week')], ['month', t('Month')], ['list', t('List')]]} />
+        <a className="btn main-action in-nav" href="#/compose"><Icon name="plus" />{t('New post')}</a>
       </div>
 
       {work.length > 0 && (
-        <section aria-label="Needs you">
+        <section aria-label={t('Needs you')}>
           <ul className="needs">
             {work.slice(0, 6).map(({ post, target }) => {
               const account = store.account(target.account_id)
@@ -104,22 +116,32 @@ export function Planner() {
                     <div className="small muted clip">{account?.label}: {target.error || target.hint}</div>
                   </div>
                   <Status value={target.status} />
-                  <a className="btn small" href={`#/post/${post.id}`}>{target.status === 'waiting' ? 'Finish it' : 'Look at it'}</a>
+                  <a className="btn small" href={`#/post/${post.id}`}>{target.status === 'waiting' ? t('Finish it') : t('Look at it')}</a>
                 </li>
               )
             })}
-            {work.length > 6 && <li className="small muted">and {work.length - 6} more in the list view</li>}
+            {work.length > 6 && <li className="small muted">{t('and {count} more in the list view', { count: work.length - 6 })}</li>}
           </ul>
         </section>
       )}
 
+      {forStream.length > 0 && (
+        <section className="agenda">
+          <div>
+            <div className="row" style={{ paddingBottom: 6 }}><h3 className="grow" style={{ padding: 0 }}>{t('When you go live')}</h3><button type="button" className="btn small quiet" onClick={sendNow}>{t('Send now')}</button></div>
+            {forStream.map((post) => <Line key={post.id} post={post} />)}
+            <NotConnected live={live} />
+            {live?.note && <p className="small muted" style={{ paddingTop: 6 }}>{live.note}</p>}
+          </div>
+        </section>
+      )}
       {view === 'week' && <Week first={first} today={today} byDay={byDay} drop={drop} brandId={brandId} />}
       {view === 'month' && <Month cursor={cursor} today={today} byDay={byDay} drop={drop} onDay={(day) => { setCursor(day); choose('week') }} />}
       {view === 'list' && <Agenda byDay={byDay} today={today} now={now} />}
 
       {drafts.length > 0 && (
         <section className="agenda">
-          <div><h3>Drafts</h3>{drafts.map((post) => <Line key={post.id} post={post} />)}</div>
+          <div><h3>{t('Drafts')}</h3>{drafts.map((post) => <Line key={post.id} post={post} />)}</div>
         </section>
       )}
     </>
@@ -172,15 +194,15 @@ function Week({ first, today, byDay, drop, brandId }: { first: string; today: st
           <section key={day} className={`day ${day < today ? 'past' : ''} ${day === today ? 'today' : ''} ${over === day ? 'over' : ''}`} {...zone(day, drop(day))}>
             <header>
               <b>{Number(day.slice(8))}</b>{showDay(day, { weekday: 'short' })}
-              {day >= today && <button className="btn quiet icon small add" aria-label={`New post on ${showDay(day, { weekday: 'long', day: 'numeric', month: 'long' })}`} onClick={() => go(`compose?day=${day}`)}><Icon name="plus" size={16} /></button>}
+              {day >= today && <button className="btn quiet icon small add" aria-label={t('New post on {day}', { day: showDay(day, { weekday: 'long', day: 'numeric', month: 'long' }) })} onClick={() => go(`compose?day=${day}`)}><Icon name="plus" size={16} /></button>}
             </header>
             {items.map((item) => item.post
               ? <Card key={`p${item.post.id}`} post={item.post} />
               : (
-                <button key={`s${item.brand!.id}${item.time}`} className="free" title={`Free posting time of ${item.brand!.name}`}
+                <button key={`s${item.brand!.id}${item.time}`} className="free" title={t('Free posting time of {brand}', { brand: item.brand!.name })}
                   onClick={() => go(`compose?day=${day}&time=${item.time}&brand=${item.brand!.id}`)}
                   onDrop={zone(day, drop(day, item.time)).onDrop}>
-                  {item.time} free
+                  {t('{time} free', { time: item.time })}
                 </button>
               ))}
           </section>
@@ -198,7 +220,7 @@ function Card({ post }: { post: Post }) {
   return (
     <button className={`card ${post.state === 'done' ? 'done' : ''}`} style={colorOf(store.brand(post.brand_id)?.color)} onClick={() => go(`post/${post.id}`)} {...dragging(post)}>
       <span className="time">{clockTime(post.scheduled_at!, store.settings.timezone)}{post.repeat && <Icon name="repeat" size={13} />}<span style={{ marginLeft: 'auto' }}>{post.state !== 'scheduled' && <Status value={post.state} />}</span></span>
-      {cover && <img className="shot" src={`/api/media/${cover.id}/thumb`} alt="" loading="lazy" draggable={false} />}
+      {cover && <img className="shot" src={fileAddress(cover.id, 'thumb')} alt="" loading="lazy" draggable={false} />}
       <span className="what">{headline(post)}</span>
       <Where post={post} />
     </button>
@@ -230,7 +252,7 @@ function Month({ cursor, today, byDay, drop, onDay }: { cursor: string; today: s
                 <b>{clockTime(post.scheduled_at!, store.settings.timezone)}</b><span className="clip">{headline(post)}</span>
               </button>
             ))}
-            {posts.length > 4 && <button className="num" onClick={() => onDay(day)}>{posts.length - 4} more</button>}
+            {posts.length > 4 && <button className="num" onClick={() => onDay(day)}>{t('{count} more', { count: posts.length - 4 })}</button>}
           </div>
         )
       })}
@@ -245,14 +267,17 @@ function Agenda({ byDay, today, now }: { byDay: Days; today: string; now: number
   const shown = past ? days.filter((day) => day < today).reverse() : days.filter((day) => day >= today)
   return (
     <div className="agenda">
-      <Segmented label="Time span" value={past ? 'past' : 'next'} onChange={(value) => setPast(value === 'past')} options={[['next', 'Coming up'], ['past', 'History']]} />
-      {!shown.length && <p className="muted">{past ? 'Nothing was published yet.' : 'Nothing is planned.'}</p>}
-      {shown.map((day) => (
-        <div key={day}>
-          <h3>{day === today ? 'Today, ' : ''}{showDay(day, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
-          {listed(day).map((post) => <Line key={post.id} post={post} />)}
-        </div>
-      ))}
+      <Segmented label={t('Time span')} value={past ? 'past' : 'next'} onChange={(value) => setPast(value === 'past')} options={[['next', t('Coming up')], ['past', t('History')]]} />
+      {!shown.length && <p className="muted">{past ? t('Nothing was published yet.') : t('Nothing is planned.')}</p>}
+      {shown.map((day) => {
+        const name = showDay(day, { weekday: 'long', day: 'numeric', month: 'long' })
+        return (
+          <div key={day}>
+            <h3>{day === today ? t('Today, {day}', { day: name }) : name}</h3>
+            {listed(day).map((post) => <Line key={post.id} post={post} />)}
+          </div>
+        )
+      })}
     </div>
   )
 }
@@ -262,8 +287,8 @@ function Line({ post }: { post: Post }) {
   const time = post.scheduled_at && !stale(post, Date.now())
   return (
     <button className="line" style={colorOf(store.brand(post.brand_id)?.color)} onClick={() => go(`post/${post.id}`)}>
-      <b>{time ? clockTime(post.scheduled_at!, store.settings.timezone) : 'Draft'}</b>
-      {store.file(post.media[0]) ? <img src={`/api/media/${post.media[0]}/thumb`} alt="" loading="lazy" /> : <span className="blank" />}
+      <b className={time ? '' : 'small'}>{time ? clockTime(post.scheduled_at!, store.settings.timezone) : post.state === 'live' ? t('Live') : t('Draft')}</b>
+      {store.file(post.media[0]) ? <img src={fileAddress(post.media[0], 'thumb')} alt="" loading="lazy" /> : <span className="blank" />}
       <span className="grow" style={{ display: 'grid', gap: 5 }}><span className="clip">{headline(post)}</span><Where post={post} /></span>
       {(post.state === 'draft' ? time : post.state !== 'scheduled') && <Status value={post.state} />}
     </button>

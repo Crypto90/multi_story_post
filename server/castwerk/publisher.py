@@ -19,6 +19,7 @@ import random
 import sqlite3
 import time
 import traceback
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -90,6 +91,8 @@ class Publisher:
         self._notices: set[asyncio.Task] = set()  # asyncio itself only keeps weak references
         self._running: dict[int, asyncio.Task] = {}  # target id -> task
         self._busy_accounts: set[int] = set()
+        self._lent: set[int] = set()  # those of them that borrow() has taken
+        self._wanted: Counter[int] = Counter()  # how many times the user wants to use one of them right now
         self._warm: set[tuple[int, str]] = set()  # posts whose files are converted already
         self._warming: asyncio.Task | None = None
         self.beat = time.monotonic()  # the last sign of life of the main loop
@@ -313,11 +316,24 @@ class Publisher:
 
     def free(self, account_id: int, method: str) -> bool:
         """Whether something else may use this account: no post works with it or needs it soon, and there is a place left."""
-        return account_id not in self._busy_accounts and not self._limits[method].locked() and not self._due(account_id, KEEP_FREE)
+        return account_id not in self._busy_accounts and account_id not in self._wanted and not self._limits[method].locked() and not self._due(account_id, KEEP_FREE)
 
     def needed(self, account_id: int, method: str) -> bool:
-        """Whether a post waits for what borrow() has taken."""
-        return self._limits[method].waiting > 0 or self._due(account_id)
+        """Whether a post or the user waits for what borrow() has taken."""
+        return self._limits[method].waiting > 0 or account_id in self._wanted or self._due(account_id)
+
+    async def make_way(self, account_id: int, seconds: float = 20) -> None:
+        """The user wants to use this account now. Whoever has borrowed it gives it back, as for a post that is due."""
+        self._wanted[account_id] += 1
+        try:
+            async with asyncio.timeout(seconds):
+                while account_id in self._lent:
+                    await asyncio.sleep(0.1)
+        except TimeoutError:
+            pass
+        finally:
+            self._wanted[account_id] -= 1
+            self._wanted += Counter()  # without the zeros
 
     @asynccontextmanager
     async def borrow(self, account_id: int, method: str) -> AsyncIterator[None]:
@@ -325,12 +341,14 @@ class Publisher:
         if account_id in self._busy_accounts:
             raise RuntimeError("this account is busy with another post or a check")
         self._busy_accounts.add(account_id)
+        self._lent.add(account_id)
         try:
             self.bus.send("accounts")
             async with self._limits[method]:
                 yield
         finally:
             self._busy_accounts.discard(account_id)
+            self._lent.discard(account_id)
             self.bus.send("accounts")
             self.wake()
 
@@ -355,7 +373,7 @@ class Publisher:
         self._notify_soon(target_id, status, url, error)
 
     def _hand_over(self, target: dict) -> None:
-        self.db.update("targets", target["id"], status="waiting", error="", hint="Ready for you: open it, check it, press the button.")
+        self.db.update("targets", target["id"], status="waiting", error="", hint="Ready for you: open it, check it, press the button.", shot="")
         self.log(target["id"], "It is time: waiting for you to finish this post")
         self._changed(target["id"])
         self._notify_soon(target["id"], "waiting", "", "")

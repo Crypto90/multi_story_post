@@ -401,9 +401,9 @@ async def test_an_open_window_is_left_alone(station):
     station.post(filled, status="waiting", shot="x.jpg")
     await station.all()
     assert not station.jobs and not station.stopped
-    assert station.check(account)["message"] == checkup.WINDOW and station.check(filled)["message"] == checkup.FILLED_IN
+    assert station.check(account)["message"] == checkup.WINDOW and station.check(filled)["message"] == checkup.YOUR_TURN
     station.used.clear()
-    station.sessions[filled].alive = False  # it was closed, so there is no page any more that could get lost
+    station.db.run("UPDATE targets SET status='done'")
     await station.all()
     assert station.results(account) == station.results(filled) == {"post": "passed", "poll": "passed"}
 
@@ -413,6 +413,106 @@ async def test_a_window_that_opens_at_the_last_moment(station):
     station.behave = fail(BrowserBusy("the browser window of this account is open, close it first"))
     await station.all()
     assert (station.check(account)["status"], station.check(account)["message"]) == ("skipped", checkup.WINDOW)
+
+
+async def test_a_post_that_waits_for_the_user_keeps_the_account(station):
+    """Whoever opens the window to finish it must not find the sample there and press the real button."""
+    account, other = station.account("web"), station.account("web")
+    station.post(account, status="waiting")  # nothing is filled in yet
+    await station.all()
+    assert {job.account["id"] for job in station.jobs} == {other} and station.check(account)["message"] == checkup.YOUR_TURN
+
+
+async def test_the_user_comes_before_a_check(station):
+    account = station.account("web")
+    target = station.post(account, status="draft")
+    seen = []
+
+    async def behave(job):
+        seen.append((job.mode, job.text))
+        if len(seen) == 1:
+            await asyncio.Event().wait()
+        job.commit()
+
+    station.behave = behave
+    station.checkup.start(account_id=account)
+    run = asyncio.create_task(station.finish())
+    await station.until(lambda: seen)
+    assert station.checkup.uses(account) and not station.checkup.uses(account + 1)
+    await station.publisher.make_way(account)
+    station.publisher.start_by_hand(target, "rehearse")
+    await run
+    assert [text for _, text in seen[:2]] == [checkup.TEXT, "Hello"] and station.results(account) == {"post": "passed", "poll": "passed"}
+
+
+async def test_two_wishes_for_the_same_account(station):
+    account = station.account("web")
+    async with station.publisher.borrow(account, "browser"):
+        second = asyncio.create_task(station.publisher.make_way(account, 5))
+        await station.publisher.make_way(account, 0.05)  # this one gives up
+        assert station.publisher.needed(account, "browser")  # and the other one still wants it
+    assert not station.publisher.free(account, "browser")
+    await second
+    assert station.publisher.free(account, "browser") and not station.publisher._wanted
+
+
+async def test_a_phone_that_several_accounts_share(station, monkeypatch):
+    phones = {}
+    monkeypatch.setattr(station.publisher, "phone", SimpleNamespace(of=lambda number: SimpleNamespace(address=phones.get(number, "shared"))))
+    first, second, own = (station.account("odd") for _ in range(3))
+    phones[own] = "another"
+    station.post(first, status="waiting", post_type="story")
+    seen = []
+
+    async def behave(job):
+        seen.append((station.checkup.uses_phone("shared"), station.checkup.uses_phone("another")))
+        job.commit()
+
+    station.behave = behave
+    for account in (second, own):
+        station.checkup.start_one(account, "story")
+    await station.finish()
+    assert station.check(second, "story")["message"] == checkup.PHONE_TAKEN and station.check(own, "story")["status"] == "passed"
+    assert seen == [(False, True)] and not station.checkup.uses_phone("another")
+
+
+async def test_what_changed_while_the_sample_was_made(station, monkeypatch):
+    first, second = station.account("web"), station.account("web")
+    real = station.checkup._job
+
+    async def slow(account, *more):
+        job = await real(account, *more)
+        if account["id"] == first:
+            station.post(first, status="waiting", shot="x.jpg")
+        else:
+            station.db.run("DELETE FROM accounts WHERE id=?", second)
+        return job
+
+    monkeypatch.setattr(station.checkup, "_job", slow)
+    await station.all()
+    assert not station.jobs and not station.stopped and station.check(first)["message"] == checkup.YOUR_TURN and not station.results(second)
+
+
+async def test_large_files_get_more_time(station, monkeypatch):
+    account = station.account()
+
+    async def slow(job):
+        await asyncio.sleep(0.2)
+        job.commit()
+
+    station.behave = slow
+    monkeypatch.setattr(checkup, "LIMIT", 0.05)
+    await station.all()
+    assert station.check(account)["status"] == "passed"  # job.patience came on top
+
+
+async def test_what_waited_goes_on_directly_after_a_check(station):
+    account = station.account()
+    async with station.publisher.borrow(account, "token"):
+        station.publisher._loop = asyncio.get_running_loop()
+        station.publisher._wake.clear()
+    await asyncio.sleep(0)
+    assert station.publisher._wake.is_set()
 
 
 # ---------------------------------------------------------------- what is only checked when somebody asks
@@ -434,7 +534,7 @@ async def test_what_leaves_something_behind_runs_only_when_asked(station):
 
 def test_which_types_are_left_out():
     apart = {(driver.platform.key, kind.key) for driver in ALL.values() for kind in driver.platform.types if checkup.alone(driver.platform, kind)}
-    assert apart == {("youtube", "video"), ("youtube", "short"), ("tiktok", "story"), ("twitch", "story")}
+    assert apart == {("youtube", "video"), ("youtube", "short"), ("tiktok", "story"), ("twitch", "story"), ("kofi", "article"), ("pinterest", "pin")}
     types = {kind["key"]: kind for kind in ALL["youtube"].platform.public()["types"]}
     assert types["video"]["leaves"] == "a private draft in YouTube Studio" and not types["poll"]["leaves"]
 
@@ -674,9 +774,37 @@ async def test_a_time_that_was_over_when_it_was_chosen_does_not_count(station):
     station.db.set_setting("checkup", "weekly")
     station.checkup._start_weekly()
     assert not station.checkup.running
+    assert station.checkup.state()["next_run"] == clock.iso(MONDAY + timedelta(days=7, hours=-1))  # summer time has begun
     station.time = MONDAY + timedelta(days=7)
     station.checkup._start_weekly()
     assert station.checkup.running
+
+
+async def test_a_time_only_seconds_away_counts(station):
+    """The next look comes up to 20 seconds later, or after a run that takes an hour."""
+    station.account()
+    station.time = MONDAY - timedelta(seconds=5)
+    station.db.set_setting("checkup", "weekly")
+    station.checkup.plan()  # this happens when the settings are saved
+    station.time = MONDAY + timedelta(seconds=15)
+    station.checkup._start_weekly()
+    assert station.checkup.running and station.checkup.state()["next_run"] == clock.iso(MONDAY + timedelta(days=7, hours=-1))  # summer time has begun
+
+
+async def test_the_day_is_changed_after_this_week_had_its_run(weekly):
+    weekly.account()
+    weekly.time = MONDAY
+    weekly.checkup._start_weekly()
+    await weekly.finish()
+    weekly.db.set_setting("checkup_day", 2)
+    weekly.checkup.plan()
+    promised = clock.parse(weekly.checkup.state()["next_run"])
+    weekly.time = MONDAY + timedelta(days=2, minutes=1)
+    weekly.checkup._start_weekly()
+    assert not weekly.checkup.running and promised > weekly.time
+    weekly.time = promised
+    weekly.checkup._start_weekly()
+    assert weekly.checkup.running
 
 
 async def test_never_and_paused(weekly):
@@ -712,7 +840,8 @@ async def test_one_message_about_a_weekly_run(weekly, monkeypatch, wanted, red, 
     monkeypatch.setattr(checkup, "send_notification", send)
     weekly.db.set_setting("notify_url", "https://ntfy.example/x")
     weekly.db.set_setting("notify_on", wanted)
-    weekly.account(), weekly.account("web", status="new")
+    weekly.account()
+    weekly.used.add(weekly.account("web"))  # its window is open
     if red:
         weekly.behave = fail(PageChanged(f"could not find “{TOKEN}”"))
     await weekly.all()
@@ -726,6 +855,21 @@ async def test_one_message_about_a_weekly_run(weekly, monkeypatch, wanted, red, 
         assert lines[0] == ("The weekly check found 2 problems." if red else "The weekly check found no problems.")
         assert lines[1] == "Post types that could not be checked: 2."
         assert lines[2:] == ["My fake (Fake), Post: could not find “•••”", "My fake (Fake), Poll: could not find “•••”"][: 2 * red]
+
+
+async def test_an_account_that_is_signed_out_is_a_problem(weekly, monkeypatch):
+    texts = []
+
+    async def send(_address, text):
+        texts.append(text)
+
+    monkeypatch.setattr(checkup, "send_notification", send)
+    weekly.db.set_setting("notify_url", "https://ntfy.example/x")
+    weekly.account(), weekly.account("web", status="needs_login")
+    weekly.time = MONDAY
+    weekly.checkup._start_weekly()
+    await weekly.finish()
+    assert texts == [f"The weekly check found one problem.\nMy web (Web): {checkup.SIGNED_OUT}"]
 
 
 async def test_no_message_after_stop(weekly, monkeypatch):
@@ -763,14 +907,14 @@ async def test_the_endpoints(station):
     async with web(station) as client:
         events = station.bus.subscribe()
         assert (await client.get("/api/checkup")).json() | {"checks": 0} == {
-            "running": False, "current": None, "left": 0, "waits": "", "last_run": None, "checks": 0,
+            "running": False, "current": None, "left": 0, "waits": "", "last_run": None, "next_run": None, "checks": 0,
         }
         for body, code in (
             ({"account_id": 99}, 404), ({"account_id": 99, "post_type": "post"}, 404), ({"account_id": account, "post_type": "nothing"}, 422),
             ({"post_type": "post"}, 422), ({"account_id": phone}, 409),
         ):
             assert (await client.post("/api/checkup", json=body)).status_code == code, body
-        assert not station.checkup.running
+        assert not station.checkup.running and not station.checkup.state()["last_run"]
         state = (await client.post("/api/checkup", json={})).json()
         assert state["running"] and state["left"] == 3 and state["last_run"] == clock.iso(MONDAY)
         for body in ({}, {"account_id": account}):

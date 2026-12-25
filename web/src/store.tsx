@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { get, signedOut } from './api'
+import { settle } from './installation'
 import { resume } from './uploads'
 import type { Account, Brand, Media, Platform, Post, Settings, State } from './types'
 
@@ -80,7 +81,9 @@ export function StoreProvider({ children, waiting }: { children: ReactNode; wait
 
   const reload = useCallback(async (...kinds: Kind[]) => {
     const loaded = await Promise.all(kinds.map(async (kind) => (kind === 'media' ? loadMedia(pages.current) : { [kind]: await get(PATHS[kind]) })))
-    setData((old) => Object.assign({}, old, ...loaded))
+    const all: Partial<Data> = Object.assign({}, ...loaded)
+    if (all.state && !settle(all.state.installation)) return // the page starts anew, because a backup was restored
+    setData((old) => ({ ...old, ...all }))
   }, [])
   const loadOlder = useCallback(() => {
     pages.current += 1

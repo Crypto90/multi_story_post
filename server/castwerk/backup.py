@@ -7,7 +7,8 @@ The file starts with a head: magic, version, the scrypt numbers, the salt and a 
 sealed with AES-GCM. The nonce counts them and marks the last one, so a piece that was changed, moved or cut off is noticed.
 Inside is a tar stream: manifest.json, files.json with the sizes of all others, the database, the key, the profiles, the media.
 
-Restoring unpacks into a new folder and touches nothing else. Only the next start puts it in place, see finish_restore().
+Restoring unpacks into a new folder and touches nothing else. A second request decides that it takes the place of everything, and
+only the next start does it, see finish_restore(). Without that decision, what was unpacked is deleted.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ import struct
 import sys
 import tarfile
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote
@@ -46,7 +47,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.requests import ClientDisconnect
 
-from . import __version__, clock
+from . import __version__, clock, live
 from .config import Config
 from .db import SCHEMA, Database
 from .keys import bearer
@@ -60,12 +61,15 @@ HEAD = struct.Struct(">8sBBBB16s16s")  # magic, version, scrypt (log2 of n, r, p
 MAGIC, FORMAT, SCRYPT = b"CASTWERK", 1, (17, 8, 1)
 SPARE = 200 * PIECE  # disk space that stays free for the running installation
 LIFE = 120  # seconds until an address for a download expires
+PATIENCE = 300  # seconds that an unpacked backup waits for the decision to put it in place
+SILENCE = 60  # seconds without a single byte, then the other side of an upload is gone
 WRONG = 5  # passwords in five minutes
 
 # What makes up an installation. The last two are folders. Screenshots and converted files are not worth their space.
 STATE = ("castwerk.db", "castwerk.db-wal", "castwerk.db-shm", "secret.key", "selectors.json", "media", "profiles")
 EXPECTED = re.compile(r"castwerk\.db|secret\.key|selectors\.json|media/\w[\w.-]*|profiles/\d+(/[^/\0]+)+")
 MAKING, UNPACKING, READY, MOVING, BEFORE = "backup-part-", "restore-part-", "restore-ready", "restore-moving", "before-restore"
+ORDER = "restore.json"  # in the folder of a restore: what the next start has to know about it
 # Chromium makes these again by itself. The links name a process of this computer.
 SKIPPED = {
     "Cache", "Code Cache", "GPUCache", "GPUPersistentCache", "CacheStorage", "ShaderCache", "GrShaderCache", "GraphiteDawnCache", "DawnCache",
@@ -219,6 +223,14 @@ def _live_size(config: Config, db: Database) -> int:
 
 def _gigabytes(size: int) -> str:
     return f"{max(size / 1e9, 0.1):.1f} GB"
+
+
+def _about(before: Path) -> dict:
+    """What is in the state that is kept, so that nobody has to guess whether it is the one they need."""
+    counts = {"accounts": 0, "posts": 0}
+    with suppress(sqlite3.Error), closing(sqlite3.connect(f"file:{before / 'castwerk.db'}?mode=ro", uri=True)) as kept:
+        counts = {table: kept.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in counts}
+    return {"size": _size(path for path in before.rglob("*") if path.is_file()), **counts}
 
 
 def _need_space(folder: Path, size: int) -> None:
@@ -460,7 +472,7 @@ def _check_content(folder: Path) -> None:
             raise _damaged()
 
 
-def _fit(config: Config, folder: Path, manifest: dict) -> None:
+def _fit(config: Config, folder: Path) -> None:
     """Make the unpacked backup fit this installation. This also upgrades the database of an older version, while nothing is lost if that fails."""
     for name in ("media", "profiles"):
         (folder / name).mkdir(exist_ok=True)
@@ -470,7 +482,6 @@ def _fit(config: Config, folder: Path, manifest: dict) -> None:
         for item in db.all("SELECT id, file, size FROM media"):
             if not _harmless(f"media/{item['file']}") or not _there(folder / "media", config.media_dir, item):
                 db.run("DELETE FROM media WHERE id=?", item["id"])  # like a file that was deleted from the library
-        db.set_setting("restored", {"made_at": manifest["made_at"]})
     if own:
         (folder / "secret.key").unlink()  # the key of this installation is kept elsewhere
 
@@ -520,8 +531,27 @@ def _alone(config: Config) -> Iterator[bool]:
         yield True
 
 
+def _order(folder: Path, made_at: str | None, fresh: bool = False) -> None:
+    """``made_at`` is empty when the old state comes back. ``fresh``: there is no old state worth keeping."""
+    folder.mkdir(exist_ok=True)
+    (folder / ORDER).write_text(json.dumps({"installation": secrets.token_hex(8), "made_at": made_at, "fresh": fresh}))
+    os.sync()  # after a power cut, the renames must not be all that is left
+
+
+def _sweep(data: Path, name: str = UNPACKING) -> None:
+    for leftover in data.glob(f"{name}*"):
+        shutil.rmtree(leftover, ignore_errors=True)
+
+
+def _discard(folder: Path) -> None:
+    """Delete a folder at once. If that is interrupted, no half of it remains under its name, and the next start sweeps up the rest."""
+    gone = folder.with_name(f"{UNPACKING}{secrets.token_hex(8)}")
+    folder.rename(gone)
+    shutil.rmtree(gone, ignore_errors=True)
+
+
 def finish_restore(config: Config) -> None:
-    """Put a restored backup in place. Runs at the start, before the database is opened.
+    """Put a restored backup in place, or the old state again. Runs at the start, before the database is opened.
 
     Several renames cannot happen at once, but the name of the folder says how far they got: as long as it is READY, the old
     files move into it, and as soon as it is MOVING, the new ones move out. After an interruption, the next start goes on.
@@ -532,9 +562,11 @@ def finish_restore(config: Config) -> None:
             if ready.exists() or moving.exists():
                 raise RuntimeError(f"another Castwerk is already running with {config.data_dir}")
             return
-        for leftover in (*config.data_dir.glob(f"{MAKING}*"), *config.data_dir.glob(f"{UNPACKING}*")):
-            shutil.rmtree(leftover, ignore_errors=True)
+        _sweep(config.data_dir, MAKING)
+        _sweep(config.data_dir, UNPACKING)
         if ready.exists():
+            if not (ready / "new").exists():  # the way back, see go_back()
+                (config.data_dir / BEFORE).rename(ready / "new")
             _move_old(config.data_dir, ready)
         if moving.exists():
             _move_new(config.data_dir, moving)
@@ -550,24 +582,26 @@ def _move_old(data: Path, ready: Path) -> None:
 
 
 def _move_new(data: Path, moving: Path) -> None:
+    order = json.loads((moving / ORDER).read_text())
     for name in STATE:
         if (moving / "new" / name).exists():
             (moving / "new" / name).replace(data / name)
-    _calm(data / "castwerk.db")
-    if (moving / "old").exists() and not (moving / "fresh").exists():
+    _calm(data / "castwerk.db", order["installation"], order["made_at"])
+    if (moving / "old").exists() and not order["fresh"]:
         shutil.rmtree(data / BEFORE, ignore_errors=True)
         (moving / "old").rename(data / BEFORE)
-    shutil.rmtree(moving)
-    LOG.warning("A backup was restored. Castwerk is paused until you end the pause.")
+    _discard(moving)
+    LOG.warning("Castwerk was restored and is paused until you end the pause.")
 
 
-def _calm(database: Path) -> None:
-    """The old installation may have posted since the backup was made, so nothing goes out by itself."""
+def _calm(database: Path, installation: str, made_at: str | None) -> None:
+    """More may have been posted than this database knows, so nothing goes out by itself."""
     now = clock.iso(clock.now())
     with closing(Database(database)) as db, db.transaction():
-        note = db.setting("restored", {})
-        if "missed" in note:
+        if db.setting("installation") == installation:
             return  # done before the interruption
+        db.set_setting("installation", installation)  # so every browser forgets what it kept of the other state
+        db.run("DELETE FROM sessions")
         db.set_setting("pause", True)
         db.run("UPDATE targets SET status=resume, resume='' WHERE status='running' AND resume<>''")  # only a rehearsal or a fill-in
         rows = db.all("SELECT id, status, committed_at FROM targets WHERE status='running' OR status='queued' AND due_at <= ?", now)
@@ -576,13 +610,12 @@ def _calm(database: Path) -> None:
                 state, error = "uncertain", "The backup was made while this post was being sent"
                 hint = "Look at the account: if the post is online, mark it as posted. Otherwise post it again."
             else:
-                state, error = "missed", "This post was planned for a time before the backup was restored"
+                state, error = "missed", "The time of this post had passed already when Castwerk was restored"
                 hint = "It may be online already. Look at the account before you publish it again."
             db.update("targets", row["id"], status=state, error=error, hint=hint, finished_at=now)
             db.insert("log", target_id=row["id"], at=now, level="warning", message=error)
-        if memory := db.setting("live_memory"):  # a stream that is running already is no news, see live.py
-            db.set_setting("live_memory", {**memory, "seen": now, "waiting": None})
-        db.set_setting("restored", {**note, "missed": len(rows)})
+        live.restored(db, now)
+        db.set_setting("restored", {"made_at": made_at, "missed": len(rows)})  # shown until the pause ends for the first time
 
 
 # ---------------------------------------------------------------- the web interface
@@ -591,6 +624,35 @@ def _calm(database: Path) -> None:
 class BackupBody(BaseModel):
     password: str = Field(min_length=1, max_length=500)
     media: bool = True
+
+
+class RestoreBody(BaseModel):
+    token: str = Field(min_length=1, max_length=100)
+
+
+class Upload:
+    """A backup on its way in, or unpacked and waiting for the decision. A worker thread reads it as fast as the disk takes it,
+    so it never needs its space twice."""
+
+    def __init__(self, request: Request, session: str | None) -> None:
+        self.session, self.token, self.folder = session, "", None  # the last two as soon as it is complete
+        self._loop, self._stream = asyncio.get_running_loop(), aiter(request.stream())
+        self.replaced = self._loop.create_future()
+
+    async def _next(self) -> bytes:
+        """The next bytes, b"" at the end. A phone that loses its Wi-Fi does not say goodbye, so this must not wait for ever."""
+        if not self.replaced.done():
+            coming = asyncio.ensure_future(anext(self._stream, b""))
+            await asyncio.wait((coming, self.replaced), timeout=SILENCE, return_when=asyncio.FIRST_COMPLETED)
+            if coming.done():
+                return coming.result()
+            coming.cancel()
+        if self.replaced.done():
+            raise BackupError("A newer upload has taken the place of this one.", 409)
+        raise BackupError("Nothing has arrived for a minute, so the upload was given up. Nothing was changed. Try it again.", 408)
+
+    def pull(self) -> bytes:
+        return asyncio.run_coroutine_threadsafe(self._next(), self._loop).result()
 
 
 def in_container() -> bool:
@@ -613,8 +675,9 @@ async def _restart(publisher) -> None:
 def routes(config: Config, db: Database, publisher, browsers, sessions, client: Callable, cookie: str, local_name: Callable) -> APIRouter:
     router = APIRouter()
     prepared: dict[str, Prepared] = {}
-    making, restoring = asyncio.Lock(), asyncio.Lock()
-    done: list[bool] = []  # not empty: a restored backup waits for the restart
+    making, unpacking = asyncio.Lock(), asyncio.Lock()
+    upload: Upload | None = None  # there is only one, and only the session it belongs to may replace it
+    done: list[bool] = []  # not empty: another state waits for the restart
 
     def drop(token: str) -> None:
         if made := prepared.pop(token, None):
@@ -664,7 +727,7 @@ def routes(config: Config, db: Database, publisher, browsers, sessions, client: 
         before = config.data_dir / BEFORE
         return {
             "size": _live_size(config, db), "media": db.one("SELECT COALESCE(SUM(size), 0) AS n FROM media")["n"],
-            "before": _size(path for path in before.rglob("*") if path.is_file()) if before.exists() else None,
+            "before": _about(before) if before.exists() else None,
             "restored": db.setting("restored"),
         }
 
@@ -677,6 +740,8 @@ def routes(config: Config, db: Database, publisher, browsers, sessions, client: 
         if not await asyncio.to_thread(check_password, body.password, db.setting("password")):
             raise HTTPException(403, "the password is wrong")
         sessions.succeeded(who)
+        if len(body.password) < 10:  # CASTWERK_PASSWORD may be shorter. Here wrong attempts are counted, for a file nobody counts them
+            raise HTTPException(422, "Your password is too short to protect a file with all your sign-ins. First choose one with at least 10 characters.")
         if making.locked() or done:
             raise HTTPException(409, "Castwerk is busy with another backup. Try again in a moment.")
         async with making:
@@ -697,9 +762,42 @@ def routes(config: Config, db: Database, publisher, browsers, sessions, client: 
         made.timer.cancel()
         return Download(made)
 
+    def swappable() -> None:
+        """Raises while nothing can take the place of the present state."""
+        if done:
+            raise HTTPException(409, "Castwerk is about to restart with another state. Wait a moment, then sign in again.")
+        if publisher._running:
+            raise HTTPException(409, "Castwerk is publishing a post right now. Try again when it is done.")
+        for name in ("media", "profiles"):
+            if os.path.ismount(config.data_dir / name):
+                raise HTTPException(409, f"The folder “{name}” is a drive of its own here, so Castwerk cannot swap it. The README shows how to open a backup by hand.")
+
+    def swap(folder: Path) -> JSONResponse:
+        """The point of no return: the next start puts this folder in place."""
+        folder.rename(config.data_dir / READY)
+        done.append(True)
+        return JSONResponse({"restarts": in_container(), "keeps_password": bool(config.password)}, background=BackgroundTask(_restart, publisher))
+
+    @router.post("/api/backup/before")
+    async def go_back():
+        """The state before the last restore again. What is here now is kept in its place."""
+        swappable()
+        if unpacking.locked():
+            raise HTTPException(409, "A backup is being restored already.")
+        if not (config.data_dir / BEFORE / "castwerk.db").is_file():
+            raise HTTPException(404, "The kept state is not there any more.")
+        folder = config.data_dir / f"{UNPACKING}{secrets.token_hex(8)}"
+        async with unpacking:
+            await asyncio.to_thread(_order, folder, None)
+        return swap(folder)
+
     @router.delete("/api/backup/before")
-    def delete_before():
-        shutil.rmtree(config.data_dir / BEFORE, ignore_errors=True)
+    async def delete_before():
+        if done or unpacking.locked():
+            raise HTTPException(409, "A backup is being restored already.")
+        if (config.data_dir / BEFORE).exists():
+            async with unpacking:
+                await asyncio.to_thread(_discard, config.data_dir / BEFORE)
         return {"ok": True}
 
     def may_restore(request: Request) -> bool:
@@ -714,37 +812,56 @@ def routes(config: Config, db: Database, publisher, browsers, sessions, client: 
             raise HTTPException(403, "to restore a backup here, open Castwerk with localhost or its IP address")
         return True
 
+    def expire(old: Upload) -> None:
+        nonlocal upload
+        if upload is old:
+            upload = None
+        asyncio.get_running_loop().run_in_executor(None, shutil.rmtree, old.folder, True)
+
     @router.post("/api/restore")
     async def restore(request: Request, check: bool = False):
-        """The body is the backup itself. With ``check``, its first piece is enough, and the answer says what it holds."""
+        """The body is the backup itself. It is only unpacked and checked, and the answer says what it holds. With ``check``, its first piece is enough."""
+        nonlocal upload
         fresh = may_restore(request)
         try:
             password = unquote(request.headers.get("x-backup-password", ""), errors="strict")
         except UnicodeDecodeError as error:
             raise HTTPException(422, "the password of the backup is not readable") from error
-        if publisher._running:
-            raise HTTPException(409, "Castwerk is publishing a post right now. Restore the backup when it is done.")
-        for name in ("media", "profiles"):
-            if os.path.ismount(config.data_dir / name):
-                raise HTTPException(409, f"The folder “{name}” is a drive of its own here, so Castwerk cannot swap it. The README shows how to open a backup by hand.")
-        if restoring.locked() or done:
-            raise HTTPException(409, "A backup is being restored already.")
+        swappable()
+        session, mine = request.cookies.get(cookie), None
         try:
-            if check:
-                return await asyncio.to_thread(look, await _start_of(request), password, config.data_dir)
-            async with restoring:
+            start = await _start_of(request) if check else b""
+            if upload and upload.session != session:
+                raise BackupError("Another browser is restoring a backup right now. If that was given up, try again in five minutes.", 409)
+            if upload:
+                upload.replaced.set_result(None)
+            upload = mine = None if check else Upload(request, session)
+            async with unpacking:  # the one before may need a moment to end
+                await asyncio.to_thread(_sweep, config.data_dir)
+                if mine is None:
+                    return await asyncio.to_thread(look, start, password, config.data_dir)
                 folder = config.data_dir / f"{UNPACKING}{secrets.token_hex(8)}"
-                await asyncio.to_thread(_stage, config, folder, _pull(request), password, fresh)
+                manifest = await asyncio.to_thread(_stage, config, folder, mine.pull, password, fresh)
                 if fresh and db.setting("password") is not None:
-                    shutil.rmtree(folder, ignore_errors=True)
+                    await asyncio.to_thread(_sweep, config.data_dir)
                     raise BackupError("Somebody has chosen a password for this installation in the meantime. Sign in with it, then restore the backup.", 409)
-                folder.rename(config.data_dir / READY)
-                done.append(True)
+            mine.folder, mine.token = folder, secrets.token_urlsafe(24)
+            asyncio.get_running_loop().call_later(PATIENCE, expire, mine)
+            return {**manifest, "token": mine.token}
         except BackupError as error:
             raise HTTPException(error.status, str(error)) from error
         except ClientDisconnect:
             return Response(status_code=400)  # nobody reads this
-        return JSONResponse({"restarts": in_container(), "keeps_password": bool(config.password)}, background=BackgroundTask(_restart, publisher))
+        finally:
+            if mine and mine is upload and not mine.token:
+                upload = None
+
+    @router.post("/api/restore/now")
+    async def put_in_place(body: RestoreBody, request: Request):
+        may_restore(request)
+        if done or not upload or not upload.token or body.token != upload.token or upload.session != request.cookies.get(cookie):
+            raise HTTPException(404, "This backup is not waiting any more. Upload it again.")
+        return swap(upload.folder)
 
     return router
 
@@ -758,29 +875,16 @@ async def _start_of(request: Request) -> bytes:
     return bytes(start)
 
 
-def _pull(request: Request) -> Callable[[], bytes]:
-    """The upload for a worker thread. It is read as fast as the disk takes it, and never needs its space twice."""
-    loop, stream = asyncio.get_running_loop(), aiter(request.stream())
-
-    async def following() -> bytes:
-        while (part := await anext(stream, None)) == b"":
-            pass
-        return part or b""
-
-    return lambda: asyncio.run_coroutine_threadsafe(following(), loop).result()
-
-
-def _stage(config: Config, folder: Path, pull: Callable[[], bytes], password: str, fresh: bool) -> None:
-    """Everything that can go wrong happens here, where the running installation is not touched yet."""
+def _stage(config: Config, folder: Path, pull: Callable[[], bytes], password: str, fresh: bool) -> dict:
+    """Everything that can go wrong happens here, where the running installation is not touched yet. Returns the manifest."""
     folder.mkdir(mode=0o700)
     try:
         (folder / "new").mkdir()
         manifest = unpack(Opened(pull, password), folder / "new")
         with _explained():
-            _fit(config, folder / "new", manifest)
-        if fresh:
-            (folder / "fresh").touch()  # there is no old state worth keeping
-        os.sync()  # after a power cut, the renames must not be all that is left
+            _fit(config, folder / "new")
+            _order(folder, manifest["made_at"], fresh)
+        return manifest
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -811,9 +915,7 @@ def open_by_hand(file: Path, folder: Path, password: str) -> None:
     try:
         with file.open("rb") as source:
             manifest = unpack(Opened(lambda: source.read(PIECE), password), folder)
-        with closing(Database(folder / "castwerk.db")) as db:
-            db.set_setting("restored", {"made_at": manifest["made_at"]})
-        _calm(folder / "castwerk.db")
+        _calm(folder / "castwerk.db", secrets.token_hex(8), manifest["made_at"])
     except BaseException:
         for part in folder.iterdir():
             shutil.rmtree(part) if part.is_dir() else part.unlink()

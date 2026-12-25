@@ -58,6 +58,7 @@ OVER = "The stream was over again before anything went out."
 MISSED = "Castwerk was off or could not find out more when your stream started, so nothing went out."
 TEST = "OBS reported a stream that Twitch does not show, so nothing went out."
 BY_HAND = "You had just sent the posts by hand, so they did not go out again when your stream started."
+RESTORED = "Your stream had started before Castwerk was restored from a backup, so nothing went out."
 
 
 class TwitchError(Exception):
@@ -273,9 +274,10 @@ class Watcher:
     def memory(self) -> dict:
         """fired: when posts went out by themselves for the last time. ids: the streams of Twitch that are dealt with.
         seen: when a stream that is dealt with was running for the last time. shown: when Twitch showed any stream.
-        obs: what OBS said last, and whether that start is dealt with. waiting: a start that is not dealt with yet."""
+        obs: what OBS said last, and whether that start is dealt with. waiting: a start that is not dealt with yet.
+        restored: when all of this came out of a backup."""
         return {
-            "fired": "", "ids": [], "seen": "", "shown": "", "obs": {"started": "", "stopped": "", "dealt": False},
+            "restored": "", "fired": "", "ids": [], "seen": "", "shown": "", "obs": {"started": "", "stopped": "", "dealt": False},
             "waiting": None, "info": {}, "note": "", **self.db.setting("live_memory", {}),
         }
 
@@ -352,6 +354,8 @@ class Watcher:
     def _known(self, started: datetime) -> str:
         """Why this start is no news, or nothing if it is."""
         memory, now = self.memory, clock.now()
+        if clock.iso(started) < memory["restored"]:
+            return RESTORED
         # The break counts, not the time until somebody noticed that it is over.
         if memory["seen"] and started - clock.parse(memory["seen"]) < BREAK or self._within(memory["fired"], timedelta(hours=self.setting("again"))):
             return SAME
@@ -592,6 +596,13 @@ class Watcher:
             "delay": self.setting("delay"), "again": self.setting("again"), "confirm": self.setting("confirm"),
             "posts": self.db.one("SELECT COUNT(*) AS n FROM posts WHERE status='live'")["n"], "sample": {key: tr(text) for key, text in SAMPLE.items()},
         }
+
+
+def restored(db: Database, at: str) -> None:
+    """The memory of an installation that was restored. Another one may have announced the stream that is running now, and what
+    OBS said last is not true any more. A stream that starts from now on is news as usual."""
+    memory = {key: value for key, value in db.setting("live_memory", {}).items() if key not in ("obs", "waiting")}
+    db.set_setting("live_memory", {**memory, "restored": at})
 
 
 def _code(code: dict) -> dict:

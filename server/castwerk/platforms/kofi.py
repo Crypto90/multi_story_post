@@ -106,6 +106,7 @@ PLATFORM = Platform(
         PostType(
             key="article",
             label="Blog post",
+            leaves="a draft in your Ko-fi blog",
             rule=MediaRule(kinds=("image",), max_count=1, image_mb=10),
             max_text=LIMITS["article"],
             max_alt=ALT,

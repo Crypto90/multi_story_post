@@ -46,7 +46,7 @@ from .vault import Sessions, Vault, check_password, hash_password
 LOG = logging.getLogger("castwerk")
 COOKIE = "castwerk_session"
 # Restoring looks after itself: on a fresh installation nobody can be signed in, see backup.py.
-OPEN_PATHS = {"/api/state", "/api/setup", "/api/login", "/api/health", "/api/restore"}
+OPEN_PATHS = {"/api/state", "/api/setup", "/api/login", "/api/health", "/api/restore", "/api/restore/now"}
 COLOR = r"^#[0-9a-fA-F]{6}$"
 
 
@@ -285,6 +285,8 @@ def create_app(config: Config | None = None) -> FastAPI:
             keys.revoke_all()  # whoever knew the old password may have made one
     if not db.one("SELECT id FROM brands LIMIT 1"):
         db.insert("brands", name="My brand", created_at=clock.iso(clock.now()))
+    if db.setting("installation") is None:
+        db.set_setting("installation", secrets.token_hex(8))
 
     async def housekeeping() -> None:
         while True:
@@ -408,6 +410,7 @@ def create_app(config: Config | None = None) -> FastAPI:
                 "version": __version__, "browser": browsers.available(), "sandbox": browsers.sandboxed,
                 "ffmpeg": bool(shutil.which("ffmpeg")), "adb": bool(shutil.which(config.adb)),
                 "pause": db.setting("pause", False), "timezone": db.setting("timezone", SETTINGS["timezone"]),
+                "installation": db.setting("installation"),  # changes with every restore: the same numbers mean other posts and files then
             }
         return answer
 
@@ -496,6 +499,9 @@ def create_app(config: Config | None = None) -> FastAPI:
             _zone(values["timezone"])
         for key, value in values.items():
             db.set_setting(key, value)
+        if body.pause is False:
+            db.run("DELETE FROM settings WHERE key='restored'")  # whoever ends the pause has dealt with the note about it, see backup.py
+        checks.plan()
         bus.send("settings")
         publisher.wake()
         return get_settings()
@@ -586,9 +592,9 @@ def create_app(config: Config | None = None) -> FastAPI:
         shown = {key: value for key, value in account.items() if key != "secrets"}
         shown["has_secrets"] = bool(account["secrets"])
         session = browsers.sessions.get(account["id"])
-        shown["window"] = bool(session and session.alive)
+        shown["checking"] = checks.uses(account["id"])
+        shown["window"] = bool(session and session.alive) and not shown["checking"]
         shown["busy"] = account["id"] in publisher._busy_accounts
-        shown["checking"] = bool(checks.current) and checks.current.account_id == account["id"]
         shown["status_note"] = tr(account["status_note"])
         return shown
 
@@ -692,6 +698,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         platform = driver_of(account).platform
         if not platform.login_url:
             raise HTTPException(409, "this platform needs no browser")
+        await publisher.make_way(account_id)
         try:
             await browsers.open_for_human(account_id, platform.login_url)
         except BrowserBusy as error:
@@ -715,6 +722,9 @@ def create_app(config: Config | None = None) -> FastAPI:
         if not sessions.valid(token) or origin != socket.headers.get("host"):
             await socket.close(4401, "please sign in")
             return
+        if checks.uses(account_id):
+            await socket.close(4409, "this account is being checked")  # a press on Post would publish the sample
+            return
         await desktop.bridge(socket, browsers, account_id, lambda: sessions.valid(token))
 
     # ------------------------------------------------------------ phone
@@ -733,8 +743,13 @@ def create_app(config: Config | None = None) -> FastAPI:
         except PhoneError as error:
             raise HTTPException(502, str(error)) from error
 
+    def nobody_checks(account: int) -> None:
+        if checks.uses_phone(phone.of(account).address):  # a tap on the last button would publish the sample
+            raise HTTPException(409, "the check-up uses this phone right now")
+
     @app.get("/api/phone/screen")
     async def phone_screen(account: int = 0):
+        nobody_checks(account)
         try:
             return Response(await phone.of(account).picture(), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
         except PhoneError as error:
@@ -742,6 +757,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.post("/api/phone/touch")
     async def phone_touch(body: TouchBody, account: int = 0):
+        nobody_checks(account)
         try:
             await phone.of(account).touch(body.kind, body.x, body.y, body.x2, body.y2, body.text)
         except PhoneError as error:
@@ -1126,7 +1142,9 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.post("/api/targets/{target_id}/{mode}")
     async def start_target(target_id: int, mode: Literal["rehearse", "assist"]):
-        idle_target(target_id, *(("waiting", "failed", "missed", "uncertain", "queued") if mode == "assist" else ()))
+        allowed = ("waiting", "failed", "missed", "uncertain", "queued") if mode == "assist" else ()
+        await publisher.make_way(idle_target(target_id, *allowed)["account_id"])
+        idle_target(target_id, *allowed)  # it may have been skipped or deleted meanwhile
         try:
             publisher.start_by_hand(target_id, mode)
         except RuntimeError as error:
