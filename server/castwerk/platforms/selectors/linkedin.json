@@ -1,17 +1,102 @@
 {
   "signed_out_url": "linkedin\\.com/(login|uas/login|authwall|signup)",
   "cookies": ["button[action-type=\"DENY\"]", "button:text-is(\"Reject\")", "button:text-is(\"Ablehnen\")"],
-  "text": [".tiptap.ProseMirror[role=\"textbox\"]", ".ql-editor[contenteditable=\"true\"]"],
-  "start_post": ["button:has-text(\"Start a post\")", "[role=button]:has-text(\"Start a post\")", "button:has-text(\"Beitrag beginnen\")", "[role=button]:has-text(\"Beitrag beginnen\")"],
-  "add_media": ["button[aria-label=\"Add media\"]", "button[aria-label=\"Medien hinzufügen\"]"],
-  "file": ["#media-editor-file-selector__file-input", "[role=dialog] input[type=file]"],
-  "upload_error": ["[role=dialog] [role=alert]", "[role=dialog] .artdeco-inline-feedback--error"],
-  "media_next": ["button[aria-label=\"Next\"]", "button:text-is(\"Next\")", "button[aria-label=\"Weiter\"]", "button:text-is(\"Weiter\")"],
-  "alt_open": ["button:text-is(\"Alternative text\")", "button[aria-label*=\"alternative text\" i]", "button:text-is(\"Alternativtext\")", "button[aria-label*=\"alternativtext\" i]"],
-  "alt_text": "[role=dialog] textarea",
-  "alt_save": ["[role=dialog] button:text-is(\"Add\")", "[role=dialog] button:text-is(\"Hinzufügen\")"],
-  "crashed": "[role=dialog] :not([contenteditable=true], [contenteditable=true] *):text-matches(\"Something went wrong|Etwas ist schiefgelaufen\", \"i\")",
-  "send": ["button.share-actions__primary-action", "button:text-is(\"Post\"):visible >> nth=-1", "button:text-is(\"Posten\"):visible >> nth=-1"],
-  "sent": ["[class*=\"toast\" i] a[href*=\"/feed/update/\"]", "[role=alert] a[href*=\"/feed/update/\"]"],
+  "dialog": ["dialog[open]", "[role=dialog]"],
+  "text": [
+    ":is(dialog[open], [role=dialog]) :is(.tiptap.ProseMirror[role=\"textbox\"], .ql-editor[contenteditable=\"true\"]):not([class*=\"msg-\"], [class*=\"msg-\"] *)",
+    "dialog[open] :is(.ProseMirror, [role=textbox])[contenteditable=\"true\"]:not([class*=\"msg-\"], [class*=\"msg-\"] *)",
+    "xpath=//button[@data-view-name='share-post' or contains(@class, 'share-actions__primary-action')][not(ancestor::dialog or ancestor::*[@role='dialog'])]/ancestor::*[.//*[@contenteditable='true' and (@role='textbox' or contains(@class, 'ql-editor'))]][1][not(self::body or descendant-or-self::main)]//*[@contenteditable='true' and (@role='textbox' or contains(@class, 'ql-editor'))]"
+  ],
+  "start_post": [
+    "button:has-text(\"Start a post\")",
+    "[role=button]:has-text(\"Start a post\")",
+    ":text-is(\"Start a post\")",
+    "button:has-text(\"Beitrag beginnen\")",
+    "[role=button]:has-text(\"Beitrag beginnen\")",
+    ":text-is(\"Beitrag beginnen\")"
+  ],
+  "create": [":is(a, button):is(:text-is(\"Create\"), :text-is(\"+ Create\"), :has(:text-is(\"Create\")))"],
+  "more_types": [
+    "button[aria-label=\"Expand content types\"]",
+    ":is(dialog[open], [role=dialog]) button[aria-label=\"More\"]",
+    ":is(dialog[open], [role=dialog]) button[aria-label=\"Mehr\"]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):has(svg:is([id^=\"add-medium\"], [id^=\"plus-medium\"]))"
+  ],
+  "add_media": [
+    "button[aria-label=\"Add media\"]",
+    "button[aria-label=\"Medien hinzufügen\"]",
+    ":is(dialog[open], [role=dialog]) :is(a, button)[aria-label=\"Media\"]",
+    "[data-view-name=\"share-sharebox-bottom-bar-media\"]"
+  ],
+  "file": ["#media-editor-file-selector__file-input", ":is(dialog[open], [role=dialog]) input[type=file]"],
+  "upload_error": [
+    ":is(dialog[open], [role=dialog]) [role=alert]",
+    ":is(dialog[open], [role=dialog]) .artdeco-inline-feedback--error",
+    ":is(dialog[open], [role=dialog]) :not([contenteditable=true], [contenteditable=true] *):text-matches(\"not supported\", \"i\")"
+  ],
+  "media_next": [
+    ":is(dialog[open], [role=dialog]) :is(a, button):is([aria-label=\"Next\"], [aria-label=\"Weiter\"])",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Next\"), :has(:text-is(\"Next\")))",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Weiter\"), :has(:text-is(\"Weiter\")))"
+  ],
+  "alt_open": [
+    "button[aria-label*=\"alternative text\" i]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Alternative text\"), :has(:text-is(\"Alternative text\")))",
+    "button[aria-label*=\"alternativtext\" i]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Alternativtext\"), :has(:text-is(\"Alternativtext\")))"
+  ],
+  "alt_text": ":is(dialog[open], [role=dialog]) textarea",
+  "alt_save": [
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Add\"), :has(:text-is(\"Add\")))",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Hinzufügen\"), :has(:text-is(\"Hinzufügen\")))"
+  ],
+  "crashed": ":is(dialog[open], [role=dialog]) :not([contenteditable=true], [contenteditable=true] *):text-matches(\"Something went wrong|Etwas ist schiefgelaufen\", \"i\")",
+  "document_entry": [
+    ":is(dialog[open], [role=dialog]) :is(a, button)[aria-label=\"Document\"]",
+    ":is(a, button)[aria-label=\"Add a document\"]",
+    ":is(a, button)[aria-label=\"Dokument hinzufügen\"]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):has(svg[id^=\"sticky-note\"])",
+    "[data-view-name=\"share-sharebox-bottom-bar-document\"]"
+  ],
+  "document_pick": [
+    ":is(dialog[open], [role=dialog]) :is(a, button, label, [role=button]):is(:text-is(\"Choose file\"), :has(:text-is(\"Choose file\")))",
+    ":is(dialog[open], [role=dialog]) :is(a, button, label, [role=button]):is(:text-is(\"Datei auswählen\"), :has(:text-is(\"Datei auswählen\")))",
+    "[data-view-name=\"media-document-share-select-file\"]"
+  ],
+  "document_file": "input[type=file][accept*=\"pdf\" i]",
+  "document_title": "input:is([type=text], :not([type]))",
+  "document_card": ["[data-view-name=\"share-detour-preview-edit\"]", "[data-view-name=\"share-detour-preview-remove\"]"],
+  "poll_entry": [
+    ":is(dialog[open], [role=dialog]) :is(a, button)[aria-label=\"Poll\"]",
+    ":is(a, button)[aria-label=\"Create a poll\"]",
+    ":is(a, button)[aria-label=\"Umfrage erstellen\"]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):has(svg[id^=\"analytics-\"])"
+  ],
+  "poll_fields": ":is(textarea, input[type=text], input:not([type])):not([role=combobox], [readonly])",
+  "poll_add": [
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Add option\"), :has(:text-is(\"Add option\")))",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"+ Add option\"), :has(:text-is(\"+ Add option\")))",
+    ":is(dialog[open], [role=dialog]) button[aria-label=\"Add option\"]"
+  ],
+  "poll_next_button": "xpath=following::*[self::button or self::a or @role=\"button\"]",
+  "poll_duration": ["select", "[role=combobox]"],
+  "poll_choice": "[role=option]",
+  "done": [
+    "[data-view-name=\"media-document-share-confirm\"]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Done\"), :has(:text-is(\"Done\")))",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Fertig\"), :has(:text-is(\"Fertig\")))"
+  ],
+  "audience": ["[aria-label^=\"Post to \"]", ".share-unified-settings-entry-button"],
+  "send": [
+    "button.share-actions__primary-action",
+    "button[data-view-name=\"share-post\"]",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Post\"), :has(:text-is(\"Post\"))):visible >> nth=-1",
+    ":is(dialog[open], [role=dialog]) :is(a, button):is(:text-is(\"Posten\"), :has(:text-is(\"Posten\"))):visible >> nth=-1"
+  ],
+  "sent": [
+    "[class*=\"toast\" i] a[href*=\"/feed/update/\"]",
+    "[role=alert] a[href*=\"/feed/update/\"]",
+    ":is(dialog[open], [role=dialog]):not(:has([contenteditable=\"true\"])) a[href*=\"/feed/update/\"]"
+  ],
   "toast": ["[class*=\"toast-item\"]", "[role=alert]"]
 }

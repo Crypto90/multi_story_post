@@ -101,6 +101,12 @@
     ":not([contenteditable], [contenteditable] *):text-matches(\"von (deinem )?computer auswählen\", \"i\")"
   ],
   "attached_image": "img[src^=\"data:\"], img[src^=\"blob:\"]",
+  "add_poll": [
+    "#poll-button button",
+    "button[aria-label=\"Add a text poll\"]"
+  ],
+  "poll_answer": "tp-yt-paper-input.poll-option-input input",
+  "add_answer": "#add-option button",
   "links_need_check": [
     ":not([contenteditable], [contenteditable] *):text-matches(\"to make external links clickable\", \"i\")",
     ":not([contenteditable], [contenteditable] *):text-matches(\"externe links anklickbar\", \"i\")"

@@ -5,6 +5,7 @@
 <input type="file" accept="image/*" id="avatar">
 <div id="app"></div>
 <script>
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '';
 const $ = s => document.querySelector(s), page = location.pathname.toLowerCase(), member = !location.pathname.includes('stranger');
 $('#consent button').onclick = () => $('#consent').remove();
 $('#avatar').onchange = () => { document.title = 'wrong input'; throw new Error('wrong input'); };
@@ -47,9 +48,13 @@ if (page.startsWith('/blog/editor')) {
       <button id="postUpdateButton" disabled>Post</button></section>
     <div id="dialog" hidden><h2>Add image</h2><input id="postImageTitle" maxlength="50"><textarea id="postImageDescription" maxlength="700"></textarea>
       <select id="audience"><option>Everyone (Public)</option><option>All supporters</option><option>Members only</option></select>
-      <label><input type="checkbox" id="later">Schedule for later</label><input type="submit" id="imageUploadSubmit" value="Post image" disabled></div>
-    <div id="feed"><p>Older post: getting a lot of traffic right now</p></div>`;
-  let file = null;
+      <label><input type="checkbox" id="later">Schedule for later</label>${{ hidden: '<label><input type="checkbox" id="apart" style="display:none">Upload as separate images</label>', beside: '<div><label><input type="checkbox" id="apart" style="opacity:0"></label><span>Upload as separate images</span></div>', per: '<label><input type="checkbox" id="apart">Create one post per image</label>', unknown: '<label><input type="checkbox" id="apart">Xqz</label>' }[scene] || '<label><input type="checkbox" id="apart">Upload as separate images</label>'}<input type="submit" id="imageUploadSubmit" value="Post image" disabled></div>
+    <div id="feed"><p>Older post: getting a lot of traffic right now</p></div><div id="postsContainerDiv"></div>`;
+  const unit = (title, address) => { const e = document.createElement('div'); e.className = 'feeditem-unit'; e.innerHTML = '<h3></h3><div class="dropdown-share-list"><input type="hidden"></div>'; e.querySelector('h3').textContent = title; e.querySelector('input').value = address; postsContainerDiv.append(e); };
+  if (page.endsWith('/posts') && sessionStorage.title && scene !== 'notyet') unit(sessionStorage.title, 'https://ko-fi.com/i/INEW1');
+  if (page.endsWith('/posts')) { unit('Wochenbild', 'https://ko-fi.com/i/IOLD7'); if (sessionStorage.title) unit('Neues Video vom Sommer', 'https://ko-fi.com/i/IOLD8'); }  // the first page shows fewer posts
+  unit('Mein Bild', 'https://ko-fi.com/i/IOLD1'); unit('Mein Bild', 'https://ko-fi.com/Post/blog-X1');
+  let file = null; const ids = [];
   $('.quick-update-btn').onclick = () => { composer.hidden = false; composer.classList.remove('zero'); };
   const text = postUpdateTextBox;
   text.oninput = () => { postUpdateButton.disabled = !text.value.trim(); };
@@ -64,10 +69,18 @@ if (page.startsWith('/blog/editor')) {
   audience.onchange = () => { if (postImageTitle.value === 'STUCK') audience.selectedIndex = 0; };
   inert($('#create'), () => $('.dropdown').classList.add('open'));
   $('#pick').onclick = () => {
-    const input = document.createElement('input'); input.type = 'file'; input.accept = '.jpeg,.jpg,.png,.gif';
-    input.onchange = () => { file = input.files[0]; dialog.hidden = false; setTimeout(() => { imageUploadSubmit.disabled = false; }, 500); };
+    const input = document.createElement('input'); input.type = 'file'; input.accept = '.jpeg,.jpg,.png,.gif'; input.multiple = scene !== 'single';
+    input.onchange = async () => {
+      dialog.hidden = false; apart.checked = ['apart', 'hidden', 'beside', 'per', 'unknown'].includes(scene);
+      for (const f of input.files) {
+        const form = new FormData(); form.append('file[0]', f); form.append('filenames', f.name);
+        for (const { ExternalId } of await (await fetch(scene === 'elsewhere' ? '/api/other/upload' : '/api/media/gallery-item/upload?throwOnError=true', { method: 'POST', body: form })).json()) if (ExternalId) ids.push(ExternalId);
+      }
+      imageUploadSubmit.disabled = false;
+    };
     input.click();
   };
-  imageUploadSubmit.onclick = () => postImageTitle.value === 'VANISH' ? (dialog.remove(), statistics()) : fetch('/upload', { method: 'POST' }).then(() => sent({ kind: 'image', title: postImageTitle.value, text: postImageDescription.value, file: file.name, audience: audience.value, later: later.checked })).then(() => { dialog.hidden = true; });
+  imageUploadSubmit.onclick = () => postImageTitle.value === 'VANISH' ? (dialog.remove(), statistics()) : fetch('/Gallery/AddGalleryItem', { method: 'POST', body: JSON.stringify({ Title: postImageTitle.value, Description: postImageDescription.value, Audience: audience.value, ScheduleEnabled: later.checked, UploadAsIndividualImages: apart.checked, ImageUploadIds: ids }) })
+    .then(() => { if (scene === 'busy') feed.insertAdjacentHTML('beforeend', '<p>Thank you, my page is getting a lot of traffic right now!</p>'); }).catch(() => null).then(() => { sessionStorage.title = postImageTitle.value; dialog.hidden = true; });  // it closes whatever the answer is
 }
 </script>

@@ -109,7 +109,7 @@ function WindowSheet({ account, onClose }: { account: Account; onClose: () => vo
 }
 
 const MODE = (platform: Platform): Option => ({
-  key: 'mode', label: 'How posts are sent', kind: 'select', help: 'With “I press the button”, Castwerk fills in the post and tells you when it is ready.', default: '', required: false, max_length: 0,
+  key: 'mode', label: 'How posts are sent', kind: 'select', help: 'With “I press the button”, Castwerk fills in the post and tells you when it is ready.', default: '', required: false, max_length: 0, min_items: 0, max_items: 0,
   choices: [{ value: '', label: `Recommended for ${platform.name} (${platform.default_mode === 'assist' ? 'I press the button' : 'automatic'})` }, { value: 'auto', label: 'Automatic' }, { value: 'assist', label: 'I press the button' }],
 })
 const clean = (options: Options): Options => Object.fromEntries(Object.entries(options).filter(([, value]) => value !== ''))

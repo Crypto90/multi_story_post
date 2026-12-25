@@ -1,17 +1,21 @@
 <!doctype html><title>Compose / X</title>
 <div role="textbox" data-testid="tweetTextarea_0" contenteditable></div>
+<button data-testid="createPollButton">poll on Home</button> <a href="/compose/post" id="compose">Post</a>
 <div role="dialog" id="dialog">
   <div id="parts"><div data-testid="tweetTextarea_0" contenteditable role="textbox" style="min-height:30px;border:1px solid"></div></div>
   <input type="file" data-testid="fileInput" multiple style="display:none">
   <div data-testid="attachments" id="attachments"></div>
+  <div id="poll"></div>
+  <div id="tools" style="position:relative"><button data-testid="createPollButton" style="display:none"></button><button data-testid="createPollButton" id="addpoll" aria-label="Add poll">poll</button></div>
   <button data-testid="addButton">+</button>
   <button data-testid="tweetButton" id="send" aria-disabled="true">Post</button>
 </div>
 <div id="describe"></div>
 <div id="toasts"></div>
 <script>
-// Special words in the first file name and in the text trigger the problems. The answers to the requests come from the test.
-const $ = s => document.querySelector(s);
+// Special words in the first file name and in the text trigger the problems, for polls the cookie “scene”. The answers to the requests come from the test.
+const $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '';
 let parts = 1, uploading = false, alt = '';
 // A list of suggestions stays open over the buttons as long as the cursor is behind a #word or @name.
 document.addEventListener('input', () => setTimeout(() => {
@@ -20,7 +24,42 @@ document.addEventListener('input', () => setTimeout(() => {
   if (!box || !/(^|\s)[#@][\p{L}\p{M}\p{N}_.]+$/u.test((s.focusNode.textContent || '').slice(0, s.focusOffset))) return;
   box.insertAdjacentHTML('afterend', '<div role="listbox" id="hints" style="position:absolute;width:600px;height:320px;background:#fff;z-index:3">suggestions</div>');
 }, 150));
-const refresh = () => send.setAttribute('aria-disabled', uploading || !($('#parts').innerText.trim() || attachments.children.length));
+const refresh = () => send.setAttribute('aria-disabled', uploading || !($('#parts').innerText.trim() || attachments.children.length) || all('#poll input').some(e => !e.value.trim()));
+// A poll. X draws the text field anew, and an invisible layer for dropped files may cover the small buttons.
+const choices = () => all('#poll input').length;
+const addChoice = () => $('#choices').insertAdjacentHTML('beforeend', `<label>Choice ${choices() + 1}<input name="Choice${choices() + 1}" maxlength="25" type="text"></label>`);
+const box = (name, most, value) => `<select data-testid="selectPoll${name}">${[...Array(most + 1).keys()].map(n => `<option value="${n}" ${n === value ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+const time = name => $(`[data-testid=selectPoll${name}]`);
+const cover = () => scene === 'covered' && all('#tools:not(:has(.drop)), #more').forEach(e => { e.style.position = 'relative'; e.insertAdjacentHTML('beforeend', '<div class="drop" style="position:absolute;inset:0;z-index:2"></div>'); });
+cover();
+if (scene === 'no-poll') addpoll.remove();
+addpoll.onclick = () => {
+  if (choices()) return;
+  const old = $('#parts [contenteditable]'), anew = old.cloneNode(true);
+  if (scene === 'forgets-text') anew.innerText = anew.innerText.slice(0, 5);
+  old.replaceWith(anew);
+  $('#poll').innerHTML = `<div id="choices"></div><div id="more"><button data-testid="addPollChoice" aria-label="Add a choice">+</button></div>` + (scene === 'no-length' ? '' : box('Days', 7, 1) + box('Hours', 23, 0) + box('Minutes', 59, 0));
+  addChoice(); addChoice(); cover(); refresh();
+  if (scene === 'no-more') $('#more').remove();
+  $('#more button') && ($('#more button').onclick = () => {
+    addChoice(); if (choices() === 4) $('#more').remove(); refresh();
+    if (scene === 'forgets-answer') $('#poll input').value = '';
+  });
+  $('#poll').onchange = e => {
+    if (e.target.tagName !== 'SELECT') return;
+    if (scene === 'stubborn') { time('Days').value = 1; return; }
+    const full = time('Days').value === '7';  // the longest poll
+    for (const name of ['Hours', 'Minutes']) { time(name).disabled = full; if (full) time(name).value = 0; }
+    if (time('Days').value + time('Hours').value === '00' && time('Minutes').value < 5) time('Minutes').value = 5;  // the shortest one
+  };
+};
+async function card() {
+  const labels = all('#poll input').map(e => e.value), minutes = scene === 'no-length' ? 1440 : time('Days').value * 1440 + time('Hours').value * 60 + +time('Minutes').value;
+  const data = { 'twitter:card': `poll${labels.length}choice_text_only`, 'twitter:long:duration_minutes': minutes };
+  labels.forEach((label, n) => data[`twitter:string:choice${n + 1}_label`] = label);
+  const answer = await fetch('https://caps.x.com/v2/cards/create.json', { method: 'POST', body: new URLSearchParams({ card_data: JSON.stringify(data) }) });
+  return answer.ok ? (await answer.json()).card_uri : '';
+}
 const toast = html => { toasts.innerHTML = `<div data-testid="toast" role="alert"><span>${html}</span></div>`; setTimeout(() => { toasts.innerHTML = ''; }, 2500); };
 document.addEventListener('input', refresh);
 $('[data-testid=addButton]').onclick = () => $('#parts').insertAdjacentHTML('beforeend', `<div data-testid="tweetTextarea_${parts++}" contenteditable role="textbox" style="min-height:30px;border:1px solid"></div>`);
@@ -47,8 +86,10 @@ send.onclick = async () => {
   if (send.getAttribute('aria-disabled') === 'true') return;
   const texts = [...document.querySelectorAll('#parts [contenteditable]')].map(e => e.innerText);
   const files = attachments.querySelectorAll('img, video').length;
+  const card_uri = choices() ? await card() : undefined;
+  if (card_uri === '' && scene !== 'sends-anyway') { toast("Something went wrong, but don’t fret — let’s give it another shot."); return; }
   for (const [number, text] of texts.entries()) {
-    const answer = await fetch('/i/api/graphql/Ab-1_c/CreateTweet', { method: 'POST', body: JSON.stringify({ text, media: number ? 0 : files, alt }) });
+    const answer = await fetch('/i/api/graphql/Ab-1_c/CreateTweet', { method: 'POST', body: JSON.stringify({ text, media: number ? 0 : files, alt, variables: scene === 'drops-poll' ? {} : { card_uri } }) });
     const body = await answer.json().catch(() => ({}));
     if (body.data?.create_tweet?.tweet_results?.result || /QUIET|TOAST|NOLINK/.test(text)) continue;
     toast(/duplicate/.test(body.errors?.[0].message) ? 'Whoops! You already said that.' : "Something went wrong, but don’t fret — let’s give it another shot.");
@@ -58,4 +99,10 @@ send.onclick = async () => {
   if (texts[0].includes('NOLINK')) toast('Your post was sent.');
   else if (!texts[0].includes('QUIET')) toast('Your post was sent. <a href="/me/status/42">View</a>');
 };
+// The address does not always open the editor.
+if (scene === 'closed' || scene === 'no-editor') {
+  const editor = dialog;
+  editor.remove();
+  compose.onclick = e => { e.preventDefault(); if (scene === 'closed') document.body.append(editor); };
+}
 </script>

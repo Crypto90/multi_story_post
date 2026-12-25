@@ -1,4 +1,5 @@
 import inspect
+import json
 import stat
 import sys
 import types
@@ -208,6 +209,9 @@ class Stub:
 
     calls: list = []
     fail: dict = {}
+    stickers: list = []
+    no_link = False
+    online: list = []  # what story_info finds: errors, or the polls as (id, answers). After that: what was sent
 
     def __init__(self, **settings):
         self.calls.append(("Client", settings))
@@ -231,17 +235,29 @@ class Stub:
         self._do("login_by_sessionid", sessionid)
         self.sessionid = sessionid
 
-    def photo_upload_to_story(self, path, caption="", upload_id="", mentions=(), locations=(), links=(), **_more):
+    def photo_upload_to_story(
+        self, path, caption="", upload_id="", mentions=(), locations=(), links=(), hashtags=(), stickers=(), medias=(), polls=(), **_more,
+    ):
         self._do("photo", path.name, [str(link.webUri) for link in links])
-        return self._story()
+        return self._story(links, polls)
 
-    def video_upload_to_story(self, path, caption="", thumbnail=None, mentions=(), locations=(), links=(), **_more):
+    def video_upload_to_story(
+        self, path, caption="", thumbnail=None, mentions=(), locations=(), links=(), hashtags=(), stickers=(), medias=(), polls=(), **_more,
+    ):
         self._do("video", path.name, thumbnail.stat().st_size > 1000, [str(link.webUri) for link in links])
-        return self._story()
+        return self._story(links, polls)
 
-    @staticmethod
-    def _story():
-        return types.SimpleNamespace(pk="55", id="55_7", user=types.SimpleNamespace(username="ich"))
+    def _story(self, links, polls):
+        type(self).stickers = [*links, *polls]
+        return types.SimpleNamespace(pk="55", id="55_7", user=types.SimpleNamespace(username="ich"), polls=polls)  # a copy of the request, like the library
+
+    def story_info(self, story_pk, use_cache=True):
+        self.calls.append(("story_info", story_pk, use_cache))
+        found = self.online.pop(0) if self.online else [("901", poll.options) for poll in self.stickers if isinstance(poll, Poll)]
+        if isinstance(found, Exception):
+            raise found
+        links = [] if self.no_link else [link for link in self.stickers if not isinstance(link, Poll)]
+        return types.SimpleNamespace(polls=[types.SimpleNamespace(id=number, options=options) for number, options in found], links=links)
 
     def user_highlights(self, user_id, amount=0):
         self._do("user_highlights", user_id)
@@ -255,20 +271,28 @@ class Stub:
 
 
 class Link:
-    def __init__(self, webUri):
+    def __init__(self, webUri, y=0.5168225, height=0.25875):
         if " " in webUri:
             raise ValueError("not an address")
-        self.webUri = webUri
+        self.webUri, self.y, self.height = webUri, y, height
+
+
+class Poll:
+    def __init__(self, *, x, y, width, height, question, options):
+        self.x, self.y, self.width, self.height, self.question, self.options = x, y, width, height, question, options
 
 
 @pytest.fixture
 def library(monkeypatch):
     module, kinds = types.ModuleType("instagrapi"), types.ModuleType("instagrapi.types")
-    module.Client, kinds.StoryLink, module.types = Stub, Link, kinds
+    module.Client, kinds.StoryLink, kinds.StoryPoll, module.types = Stub, Link, Poll, kinds
     monkeypatch.setitem(sys.modules, "instagrapi", module)
     monkeypatch.setitem(sys.modules, "instagrapi.types", kinds)
     monkeypatch.setattr(Stub, "calls", [])
     monkeypatch.setattr(Stub, "fail", {})
+    monkeypatch.setattr(Stub, "stickers", [])
+    monkeypatch.setattr(Stub, "online", [])
+    monkeypatch.setattr(instagram, "PAUSE", 0)
     return Stub
 
 
@@ -287,6 +311,91 @@ def names(library):
     return [call[0] for call in library.calls]
 
 
+def error_class(*names_from_the_top):
+    kind = Exception
+    for name in names_from_the_top:
+        kind = type(name, (kind,), {})
+    return kind("details")
+
+
+POLL = {"question": "Was  spielen wir? ", "answers": ["Tetris", " Pong"]}
+
+
+def ends(sticker):
+    return sticker.y - sticker.height / 2, sticker.y + sticker.height / 2
+
+
+@pytest.mark.parametrize("name", ["tall.jpg", "tall.mp4"])
+async def test_story_with_a_poll_and_a_link(library, phone_job, samples, name):
+    job = phone_job([samples / name], link="https://twitch.tv/ich", options={**POLL, "highlight": "Neu"})
+    result = await publish(job)
+    assert result.url.endswith("/stories/ich/55/") and not result.warnings and job.state["committed"] == 1
+    link, poll = library.stickers
+    assert (poll.question, poll.options) == ("Was spielen wir?", ["Tetris", "Pong"])
+    # They do not touch, and both stay clear of the bars of the app at the top and at the bottom.
+    assert 0.12 < ends(link)[0] and ends(link)[1] + 0.05 < ends(poll)[0] and ends(poll)[1] < 0.82
+    assert library.calls[-3:] == [("story_info", "55_7", False), ("user_highlights", 7), ("highlight_create", "Neu", ["55_7"])]
+
+
+async def test_story_that_shows_up_late(library, phone_job, samples):
+    late, broken = error_class("ClientError", "ClientNotFoundError", "StoryNotFound"), error_class("ClientError", "ClientConnectionError")
+    library.online = [late, broken, [("901", ["A", "B", "C", "D"])]]
+    result = await publish(phone_job([samples / "tall.jpg"], options={"question": "Na?", "answers": "A\nB\nC\nD"}))
+    assert not result.warnings and names(library).count("story_info") == 3
+
+
+@pytest.mark.parametrize(
+    ("online", "looks", "words"),
+    [
+        ([[]] * 9, 4, "poll could not be found"), ([[(None, ["Tetris", "Pong"])]] * 9, 4, "poll could not be found"),
+        ([[("901", ["Tetris"])]] * 9, 4, "poll could not be found"),
+        ([error_class("ClientError", "PrivateError", "LoginRequired")] * 9, 1, "could not check its poll"),
+        ([error_class("ClientError", "ClientConnectionError")] * 9, 4, "could not check its poll"),
+    ],
+)
+async def test_story_without_its_poll_is_a_warning(library, phone_job, samples, online, looks, words):
+    """It is online for certain, so it must neither fail nor go out again."""
+    library.online = list(online)
+    job = phone_job([samples / "tall.jpg"], options=POLL)
+    result = await publish(job)
+    assert result.url and words in result.warnings[0] and len(result.warnings) == 1
+    assert names(library).count("photo") == 1 and names(library).count("story_info") == looks and job.state["committed"] == 1
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"question": "Na?"}, "a question, but no answers"), ({"question": "Na?", "answers": [" "]}, "a question, but no answers"),
+        ({"answers": ["Ja", "Nein"]}, "answers, but no question"), ({"question": " ", "answers": ["Ja", "Nein"]}, "answers, but no question"),
+        ({"question": "Na?", "answers": ["Ja"]}, "at least 2"), ({"question": "Na?", "answers": list("abcde")}, "at most 4"),
+        ({"question": "Na?", "answers": ["Ja", "JA"]}, "the same"), ({"question": "Na?", "answers": ["Ja", "🎮" * 13]}, "2 characters too long"),
+        ({"question": "x" * 81, "answers": ["Ja", "Nein"]}, "too long"),
+        ({}, ""), ({"question": "", "answers": []}, ""), ({"question": "x" * 80, "answers": ["🎮" * 12, "Nein"]}, ""),
+    ],
+)
+async def test_editor_and_driver_refuse_the_same_poll_stickers(library, phone_job, samples, options, message):
+    errors = check("instagram", "story", options, media=[1])["errors"]
+    assert bool(errors) == bool(message) and message in " ".join(errors)
+    job = phone_job([samples / "tall.jpg"], options=options)
+    if not message:
+        assert (await publish(job)).url and len(library.stickers) == bool(options.get("answers"))
+        return
+    with pytest.raises(Rejected):
+        await publish(job)
+    assert not library.calls and job.state["committed"] == 0
+
+
+async def test_story_that_lost_its_link(library, phone_job, samples, monkeypatch):
+    monkeypatch.setattr(library, "no_link", True)
+    result = await publish(phone_job([samples / "tall.jpg"], link="https://twitch.tv/ich", options=POLL))
+    assert result.url and "link could not be found" in result.warnings[0] and len(result.warnings) == 1
+
+
+def test_the_note_tells_what_is_untested():
+    note = instagram.PLATFORM.type("story").note
+    assert "three or four answers" in note and "not tested" in " ".join(note.split())
+
+
 async def test_story_with_link_and_highlight(library, phone_job, samples, tmp_path):
     job = phone_job([samples / "tall.jpg"], link="twitch.tv/ich", options={"highlight": "streamplan "})
     result = await publish(job)
@@ -296,6 +405,7 @@ async def test_story_with_link_and_highlight(library, phone_job, samples, tmp_pa
     assert ("login_by_sessionid", "7%3Asecret") in library.calls
     assert ("photo", "tall.jpg", ["https://twitch.tv/ich"]) in library.calls
     assert library.calls[-1] == ("highlight_add_stories", "9", ["55_7"])
+    assert [link.y for link in library.stickers] == [0.5168225] and "story_info" not in names(library)  # nothing changes without a poll
     memory = tmp_path / "1" / "instagrapi.json"
     assert stat.S_IMODE(memory.stat().st_mode) == 0o600
 
@@ -311,13 +421,6 @@ async def test_broken_highlight_does_not_fail_the_story(library, phone_job, samp
     library.fail = {"user_highlights": RuntimeError("no archive")}
     result = await publish(phone_job([samples / "tall.jpg"], options={"highlight": "Neu"}))
     assert result.url and "no archive" in result.warnings[0]
-
-
-def error_class(*names_from_the_top):
-    kind = Exception
-    for name in names_from_the_top:
-        kind = type(name, (kind,), {})
-    return kind("details")
 
 
 @pytest.mark.parametrize(
@@ -354,6 +457,8 @@ async def test_story_problems_before_sending(library, phone_job, samples):
         (phone_job([samples / "tall.jpg"], link="not an address"), Rejected),
         (phone_job([samples / "tall.jpg"], mode="assist"), Rejected),
         (phone_job([samples / "tall.jpg"], mode="rehearse"), StopBeforeSending),
+        (phone_job([samples / "tall.jpg"], mode="rehearse", options=POLL), StopBeforeSending),
+        (phone_job([samples / "tall.jpg"], mode="assist", options=POLL), Rejected),
     ):
         with pytest.raises(expected):
             await publish(job)
@@ -386,9 +491,23 @@ def test_error_names_exist_in_the_library():
     real_client()
     from instagrapi import exceptions
 
-    for name in instagram.SIGNED_OUT | instagram.CHECK | instagram.BLOCKED | instagram.NOT_UPLOADED | instagram.MAYBE_ONLINE:
+    for name in {"StoryNotFound"} | instagram.SIGNED_OUT | instagram.CHECK | instagram.BLOCKED | instagram.NOT_UPLOADED | instagram.MAYBE_ONLINE:
         assert hasattr(exceptions, name), name
     assert issubclass(exceptions.PhotoConfigureStoryError, exceptions.PhotoNotUpload)
+
+
+def test_the_library_sends_the_poll(monkeypatch):
+    """What instagrapi makes of the stickers, without a connection."""
+    client = real_client()()
+    sent = []
+    monkeypatch.setattr(client, "private_request", lambda path, data=None, **_more: sent.append((path, data)) or {})
+    links = instagram._links("https://twitch.tv/ich", instagram.LINK_ABOVE_POLL)
+    client.photo_configure_to_story("1", 1080, 1920, "", [], [], links, polls=instagram._polls(POLL))
+    path, data = sent[-1]
+    link, poll = json.loads(data["tap_models"])
+    assert path == "media/configure_to_story/" and data["story_sticker_ids"].split(",") == ["link_sticker_default", "polling_sticker_v2"]
+    assert (poll["type"], poll["question"], [tally["text"] for tally in poll["tallies"]]) == ("poll", "Was spielen wir?", ["Tetris", "Pong"])
+    assert link["y"] + link["height"] / 2 < poll["y"] - poll["height"] / 2
 
 
 def test_real_client_accepts_the_settings(tmp_path):
@@ -400,7 +519,7 @@ def test_real_client_accepts_the_settings(tmp_path):
     instagram._remember(client, memory)
     again = instagram._connect(session, memory)  # the same session needs no request
     assert again.user_id == 7 and again.android_device_id == client.android_device_id and not again.with_challenge_flow
-    assert str(instagram._links("twitch.tv/ich")[0].webUri) == "https://twitch.tv/ich"
+    assert str(instagram._links("twitch.tv/ich", {})[0].webUri) == "https://twitch.tv/ich"
 
 
 BUSY = (202, {"status": "fail", "message": "Transcode not finished yet."})

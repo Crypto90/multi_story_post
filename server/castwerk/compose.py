@@ -3,11 +3,27 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from .db import Database
 from .media import check
 from .platforms import DRIVERS
-from .platforms.base import text_limit
+from .platforms.base import Option, answers, text_limit
+
+
+def _answers(option: Option, options: dict, length: Callable[[str], int]) -> list[str]:
+    """What is wrong with the answers of a poll."""
+    given, errors = answers(options), []
+    if not given and not option.required:
+        return []
+    if len(given) < option.min_items:
+        errors.append(f"a poll needs at least {option.min_items} answers")
+    if len(given) > option.max_items:
+        errors.append(f"a poll takes at most {option.max_items} answers here")
+    if len({answer.casefold() for answer in given}) < len(given):
+        errors.append("two answers of the poll are the same")
+    over = {answer: length(answer) - option.max_length for answer in given}
+    return errors + [f"the answer “{answer}” is {more} characters too long (limit {option.max_length})" for answer, more in over.items() if more > 0]
 
 
 def check_target(db: Database, post: dict, account: dict, post_type: str, options: dict) -> dict:
@@ -59,7 +75,8 @@ def check_target(db: Database, post: dict, account: dict, post_type: str, option
         errors.append("needs a link")
     if kind.needs_title and not text.strip() and not str(merged.get("title") or post["title"]).strip():
         errors.append("needs a title or a text")
-    if not media and not text.strip() and not link and not any(option.key == "title" and option.required for option in kind.options):
+    alone = any(option.key == "title" and option.required or option.kind == "answers" and answers(merged) for option in kind.options)
+    if not media and not text.strip() and not link and not alone:
         errors.append("the post is empty")
     for option in driver.platform.account_options:
         if option.required and not str(account["options"].get(option.key) or "").strip():
@@ -68,7 +85,9 @@ def check_target(db: Database, post: dict, account: dict, post_type: str, option
         value = merged.get(option.key)
         if value in (None, "", []) and option.key == "title":
             value = post["title"].strip()
-        if option.required and (value in (None, "", []) or isinstance(value, str) and not value.strip()):
+        if option.kind == "answers":
+            errors += _answers(option, merged, option.count or driver.platform.text_length)
+        elif option.required and (value in (None, "", []) or isinstance(value, str) and not value.strip()):
             errors.append(f"{option.label} is missing")
         elif option.max_length and isinstance(value, str) and driver.platform.text_length(value) > option.max_length:
             errors.append(f"{option.label} is too long (limit {option.max_length})")

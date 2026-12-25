@@ -5,7 +5,7 @@ import type { Media } from './types'
 import { Icon } from './ui'
 import { add, cancel, useUploads } from './uploads'
 
-const TYPES = '.jpg,.jpeg,.png,.webp,.heic,.heif,.hif,.avif,.gif,.mp4,.mov,.m4v,.webm,.mkv'
+const TYPES = '.jpg,.jpeg,.png,.webp,.heic,.heif,.hif,.avif,.gif,.mp4,.mov,.m4v,.webm,.mkv,.pdf'
 
 /** Upload area for the library, or for a post, or for one account (`pick`) of a post. */
 export function Dropzone({ post = '', pick = '', children }: { post?: string; pick?: string; children?: ReactNode }) {
@@ -31,7 +31,7 @@ export function Dropzone({ post = '', pick = '', children }: { post?: string; pi
         </>
       ) : (
         <>
-          <span>Drop images and videos here</span>
+          <span>Drop images, videos or a PDF here</span>
           <div className="row wrap" style={{ justifyContent: 'center' }}>
             <button type="button" className="btn small" onClick={() => input.current?.click()}>Choose files</button>
             {children}
@@ -43,9 +43,11 @@ export function Dropzone({ post = '', pick = '', children }: { post?: string; pi
   )
 }
 
+export const pages = (item: Media) => `${item.pages} page${item.pages === 1 ? '' : 's'}`
+
 export function Tile({ item, onClick, pressed, children }: { item: Media; onClick?: () => void; pressed?: boolean; children?: ReactNode }) {
   const picture = <img src={`/api/media/${item.id}/thumb`} alt={item.name} loading="lazy" draggable={false} />
-  const foot = <span className="foot"><span>{item.width}×{item.height}</span>{item.kind === 'video' && <span>{seconds(item.duration)}</span>}</span>
+  const foot = <span className="foot"><span>{item.kind === 'document' ? 'PDF' : `${item.width}×${item.height}`}</span>{item.kind === 'document' && <span>{pages(item)}</span>}{item.kind === 'video' && <span>{seconds(item.duration)}</span>}</span>
   if (!onClick) return <div className="tile">{picture}{foot}{children}</div>
   return <button type="button" className="tile" style={{ padding: 0 }} aria-pressed={pressed} title={item.name} onClick={onClick}>{picture}{foot}{pressed && <span className="round corner" style={{ background: 'var(--signal)' }}><Icon name="plus" /></span>}</button>
 }

@@ -38,7 +38,7 @@ class Discord:
             files = {name.decode(): file for name, file in re.findall(rb'name="files\[(\d+)\]"; filename="([^"]+)"', body)}
             body = re.search(rb'name="payload_json"\r\n\r\n(.*?)\r\n--', body, re.S)[1]
         message = json.loads(body)
-        assert query["wait"] == "true" and [str(item["id"]) for item in message["attachments"]] == list(files)
+        assert query["wait"] == "true" and [str(item["id"]) for item in message.get("attachments", [])] == list(files)
         if len(message["content"]) > 2000:
             return self.no(400, "Invalid Form Body")
         channel = "88"
@@ -49,7 +49,7 @@ class Discord:
                 self.threads.append(message["thread_name"])
             channel = query.get("thread_id") or f"99{len(self.threads)}"
         self.sent.append((query, message, files))
-        return httpx.Response(200, json={"id": str(500 + len(self.sent)), "channel_id": channel})
+        return httpx.Response(200, json={"id": str(500 + len(self.sent)), "channel_id": channel, **({"poll": message["poll"]} if "poll" in message else {})})
 
     @staticmethod
     def no(code: int, why: str) -> httpx.Response:
@@ -183,3 +183,29 @@ async def test_wrong_webhook(discord, make_job):
     with pytest.raises(NeedsLogin, match="does not exist"):
         await publish(job)
     assert job.state["committed"] == 0
+
+
+async def test_poll(discord, make_job):
+    options = {"answers": ["Yes", " No ", "", "Maybe"], "duration": "168", "multiple": True}
+    result = await publish(make_job("discord", "poll", "Stream on Friday?", secrets=SECRETS, link="https://twitch.tv/me", options=options))
+    assert result.url == "https://discord.com/channels/77/88/501" and not result.warnings
+    [(_query, message, _files)] = discord.sent
+    assert message["content"] == "https://twitch.tv/me" and "attachments" not in message
+    assert message["poll"] == {
+        "question": {"text": "Stream on Friday?"}, "answers": [{"poll_media": {"text": answer}} for answer in ("Yes", "No", "Maybe")],
+        "duration": 168, "allow_multiselect": True,
+    }
+
+
+async def test_a_poll_that_discord_would_refuse(discord, make_job):
+    for text, answers in (("x" * 301, ["a", "b"]), ("Hi", []), ("Hi", ["x" * 56]), ("Hi", [str(number) for number in range(11)]), ("", ["a", "b"])):
+        with pytest.raises(Rejected, match="takes a question"):
+            await publish(make_job("discord", "poll", text, secrets=SECRETS, options={"answers": answers}))
+    assert not discord.sent
+
+
+async def test_the_reason_inside_an_invalid_form(discord, make_job):
+    inner = {"poll": {"answers": {"0": {"poll_media": {"text": {"_errors": [{"code": "BASE_TYPE_MAX_LENGTH", "message": "Must be 55 or fewer in length."}]}}}}}}
+    discord.fail[0] = httpx.Response(400, json={"code": 50035, "message": "Invalid Form Body", "errors": inner})
+    with pytest.raises(Rejected, match="Must be 55 or fewer"):
+        await publish(make_job("discord", "poll", "Hi", secrets=SECRETS, options={"answers": ["a", "b"]}))

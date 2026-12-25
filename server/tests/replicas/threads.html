@@ -11,11 +11,33 @@ else if (scene !== 'closed') setTimeout(() => open(new URLSearchParams(location.
 $('#create') && ($('#create').onclick = () => open(''));
 
 const part = text => `<div class="part"><img alt="my picture"><div contenteditable="true" role="textbox">${text}</div></div>`;
+const icon = (name, id = '') => `<div role="button" id="${id}"><svg aria-label="${name}" style="width:20px;height:20px"><title>${name}</title></svg></div>`;
+const pollButton = () => ({ 'no-poll': '', 'in-menu': icon('More', 'more') })[scene] ?? icon(scene === 'german' ? 'Umfrage hinzufügen' : 'Add a poll', 'addpoll');
+// Three fields, the last one for another answer. As soon as it holds text, a fourth one follows.
+const choice = hint => $('#poll').insertAdjacentHTML('beforeend', `<input type="text" maxlength="25" placeholder="${hint}">`);
+const labels = () => all('#poll input').map(e => e.value.trim()).filter(Boolean);
+function addPoll() {
+  if ($('#poll input')) return;
+  for (const hint of scene === 'german' ? ['…', '…', '…'] : ['Yes', 'No', 'Add another option']) choice(hint);
+  if (scene === 'forgets-text') $('#parts [contenteditable]').textContent = 'Something else';
+  $('#poll').oninput = () => {
+    const fields = all('#poll input');
+    if (fields.length === 3 && fields[2].value && scene !== 'only-three') choice('Add another option');
+    if (scene === 'forgets-answer' && fields[1].value) fields[0].value = '';
+  };
+  refresh();
+}
 function open(text) {
   $('#layer').innerHTML = `<div role="dialog"><h1>New thread</h1><div role="button" aria-label="Community or topic" id="topic">Community or topic</div><div id="parts">${part(text)}</div>
     <input type="file" multiple style="display:none" accept="image/jpeg,image/png,video/mp4"><div id="media"></div><p id="problem"></p>
+    <div id="icons">${icon('Attach media')}${icon('Add a GIF')}${pollButton()}${icon('Add a location')}</div><div id="poll"></div>
     <div role="button" id="add" aria-disabled="true"><span>Add to thread</span></div><div role="button" id="go" aria-disabled="true"><span>Post</span></div></div>`;
   $('#layer').oninput = refresh;
+  if ($('#addpoll')) $('#addpoll').onclick = addPoll;
+  if ($('#more')) $('#more').onclick = () => {
+    $('#layer').insertAdjacentHTML('beforeend', '<div role="menu" class="pop"><div role="menuitem">Drafts</div><div role="menuitem" id="inmenu">Poll</div></div>');
+    $('#inmenu').onclick = () => { $('[role=menu]').remove(); addPoll(); };
+  };
   if (scene === 'preview') preview();
   $('#add').onclick = () => { if (!$('#add').getAttribute('aria-disabled')) { $('#parts').insertAdjacentHTML('beforeend', part('')); refresh(); } };
   $('input[type=file]').onchange = e => {
@@ -42,17 +64,19 @@ function preview() {
 }
 function refresh() {
   if (scene === 'preview') preview();
-  const texts = all('#parts [contenteditable]').map(e => e.innerText.trim()), ready = files.length || texts.every(Boolean);
+  const texts = all('#parts [contenteditable]').map(e => e.innerText.trim()), ready = (files.length || texts.every(Boolean)) && !($('#poll input') && scene !== 'forgets-answer' && labels().length < 2);
   for (const b of [$('#go'), $('#add')]) ready ? b.removeAttribute('aria-disabled') : b.setAttribute('aria-disabled', 'true');
 }
 async function send() {
-  const texts = all('#parts [contenteditable]').map(e => e.innerText.trim()), names = files.map(f => f.name);
+  const texts = all('#parts [contenteditable]').map(e => e.innerText.trim()), names = files.map(f => f.name), tallies = labels().map(text => ({ text }));
   $('#layer').innerHTML = ''; $('#toast').innerHTML = '<div role="status">Posting...</div>';  // closes at once, the upload goes on
   if (scene === 'broken') { setTimeout(() => $('#toast').innerHTML = '<div role="alert">Something went wrong. Please try again.</div>', 500); return; }
   if (scene === 'feed') $('#main').insertAdjacentHTML('beforeend', `<div data-pressable-container="true"><span>${texts[0]}</span></div>`);
   for (let i = 0; i < texts.length; i++) {
     await new Promise(r => setTimeout(r, 1200));
-    const reply = await fetch('/api/v1/media/configure_text_only_post/', { method: 'POST', body: JSON.stringify({ text: texts[i], files: i ? [] : names, topic, clicks: ++sent }) });
+    const form = new URLSearchParams({ caption: texts[i], ...(scene === 'drops-poll' ? {} : { caption_add_on: JSON.stringify({ poll: { question: '?', tallies } }) }) });
+    const body = tallies.length ? form : JSON.stringify({ text: texts[i], files: i ? [] : names, topic, clicks: ++sent });
+    const reply = await fetch('/api/v1/media/configure_text_only_post/', { method: 'POST', body });
     const answer = await reply.json();
     if (scene === 'silent') { $('#toast').innerHTML = ''; return; }
     if (!reply.ok || answer.status === 'fail') { $('#toast').innerHTML = "<div role=\"alert\">Couldn't post. Try again.</div>"; return; }

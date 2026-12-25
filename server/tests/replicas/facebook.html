@@ -22,6 +22,8 @@ if (onPage && !acting) {
     $('#sure').onclick = () => { document.cookie = 'i_user=99; domain=.facebook.com; path=/'; location.href = 'https://www.facebook.com/'; };
   };
 }
+if (onPage && acting && scene !== 'no-heading') $('#main').insertAdjacentHTML('afterbegin', '<h1>My  Page\nVerified</h1>'.replace('\n', '<br>').replace('My  Page', decodeURIComponent((document.cookie.match(/name=([^;]+)/) || [])[1] || 'My  Page')));
+if (onPage && scene === 'as-another') $('#main').innerHTML = '<p>My Page</p><div role="button">Write something to My Page…</div>';
 $('#open') && ($('#open').onclick = () => {
   // An empty shell carries the label, the real editor does not.
   $('#layer').innerHTML = `<div role="dialog" aria-label="Create post" class="empty">Create post</div>

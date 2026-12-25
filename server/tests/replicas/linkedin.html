@@ -6,20 +6,31 @@ const $ = s => document.querySelector(s), app = $('#app'), cookies = document.co
 const german = cookies.includes('lang=de'), quill = cookies.includes('editor=quill'), t = (en, de) => german ? de : en;
 const company = path.startsWith('/company/') ? path.split('/')[2] : '';
 document.execCommand('defaultParagraphSeparator', false, 'p');
-let files = [], alt = '', uploading = false;
+let files = [], alt = '', uploading = false, poll = null, slides = null, pages = 0;
 // The real page reacts to the click event itself, a real mouse does nothing.
 const inert = (el, act) => { el.onclick = e => { if (!e.isTrusted) act(e); }; };
-const toast = html => { $('#toasts').innerHTML = `<div class="artdeco-toast-item">${html}</div>`; };
+const toast = html => {  // every part of a message has a class with “toast”, the link too
+  $('#toasts').innerHTML = `<section class="artdeco-toasts"><div class="artdeco-toast-item"><div class="artdeco-toast-item__content">
+    <p class="artdeco-toast-item__message">${html.replace('<a ', '<a class="artdeco-toast-item__cta" ')}</p></div></div></section>`;
+};
 
 function composer() {
-  app.innerHTML = `<div role="dialog"><div class="editor ${quill ? 'ql-editor' : 'tiptap ProseMirror'}" role="textbox" contenteditable="true"><p><br></p></div>
+  app.innerHTML = `<div role="dialog"><button class="share-unified-settings-entry-button">Me<br>Post to ${cookies.includes('audience=') ? 'Connections only' : 'Anyone'}</button><div class="editor ${quill ? 'ql-editor' : 'tiptap ProseMirror'}" role="textbox" contenteditable="true"><p><br></p></div>
     <div id="media"></div><button aria-label="${t('Add media', 'Medien hinzufügen')}" id="add"></button>
+    <button aria-label="${t('More', 'Mehr')}" id="more">...</button><span id="types" hidden>
+    <button aria-label="${t('Create a poll', 'Umfrage erstellen')}" id="poll">.</button><button aria-label="${t('Add a document', 'Dokument hinzufügen')}" id="document">.</button></span>
     <button disabled>${t('Post', 'Posten')}</button><button id="send" disabled>${t('Post', 'Posten')}</button></div>`;
   const editor = $('.editor'), refresh = () => {
     $('#add').hidden = !!editor.innerText.trim() || !!files.length;  // only there while the composer is empty
-    $('#send').disabled = uploading || !(editor.innerText.trim() || files.length) || editor.innerText.length > 3000;
+    $('#send').disabled = uploading || !(editor.innerText.trim() || files.length || poll || slides) || editor.innerText.length > 3000;
+    if (files.length || poll || slides) $('#more').hidden = $('#types').hidden = true;
   };
   if (files.length) $('#media').textContent = files.length + ' files';
+  if (poll) $('#media').innerHTML = `<h3>${poll.question}</h3>${poll.answers.map(a => `<p>${a}</p>`).join('')}`;
+  if (slides) $('#media').innerHTML = preview(slides.title);
+  inert($('#more'), () => { $('#types').hidden = false; $('#more').hidden = true; });
+  inert($('#poll'), editPoll);
+  inert($('#document'), editDocument);
   editor.oninput = refresh;
   editor.addEventListener('keydown', e => {  // a list of suggestions is open right behind # and @
     const s = getSelection();
@@ -48,10 +59,45 @@ function editMedia() {
     inert($('#panel button'), () => { alt = $('#panel textarea').value; $('#panel').innerHTML = ''; });
   });
 }
+// German names that no source confirms stand as “xxxx”. “Zurück” and the names of the durations are guesses, the driver does not use them.
+function editPoll() {
+  app.innerHTML = `<div role="dialog" aria-labelledby="title"><h2 id="title">${t('Create a poll', 'xxxx')}</h2><form>
+    <textarea class="polls-detour__question-field" maxlength="140"></textarea><div id="options"><input type="text" id="poll-option-1" maxlength="30"><input type="text" id="poll-option-2" maxlength="30"></div>
+    <button type="button" id="more-options"><span>${t('Add option', 'xxxx')}</span></button>
+    <select>${[['1 day', '1 Tag'], ['3 days', '3 Tage'], ['1 week', '1 Woche'], ['2 weeks', '2 Wochen']].map(([en, de], i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${t(en, de)}</option>`).join('')}</select>
+    </form><button><span>${t('Back', 'Zurück')}</span></button><button id="done" disabled><span>${t('Done', 'Fertig')}</span></button></div>`;
+  const values = () => [...document.querySelectorAll('#options input')].map(e => e.value);
+  $('form').oninput = () => { $('#done').disabled = !$('textarea').value || values().slice(0, 2).some(v => !v); };
+  inert($('#more-options'), () => {
+    const next = values().length + 1;
+    $('#options').insertAdjacentHTML('beforeend', `<input type="text" id="poll-option-${next}" maxlength="30">`);
+    if (next === 4) $('#more-options').remove();
+  });
+  inert($('#done'), () => { poll = { question: $('textarea').value, answers: values(), duration: +$('select').value }; composer(); });
+}
+const preview = title => cookies.includes('frame=1') ? `<iframe srcdoc="<p>${title} • ${pages} pages</p>"></iframe>` : `<p>${title} • ${pages} ${t('pages', 'xxxx')}</p>`;
+function editDocument() {
+  app.innerHTML = `<div role="dialog"><h2>${t('Share a document', 'xxxx')}</h2><label for="pdf" id="choose"><span>${cookies.includes('nameless') ? 'xxxx' : t('Choose file', 'Datei auswählen')}</span></label><div id="preview"></div>
+    <button id="done" disabled><span>${t('Done', 'Fertig')}</span></button></div>`;
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'file', id: 'pdf', accept: 'application/pdf,.doc' });
+  input.style.display = 'none';
+  document.body.append(input);
+  if (cookies.includes('silentbutton')) $('#choose').onclick = e => e.preventDefault();
+  input.onchange = async () => {
+    const file = input.files[0];
+    pages = (await file.text()).match(/\/Type\s*\/Page\b/g)?.length || 0;
+    input.remove();
+    if (!pages) { $('#preview').innerHTML = '<p role="alert">Upload failed</p>'; return; }
+    $('#preview').innerHTML = `${preview('')}<input type="text">`;
+    $('#preview input').oninput = e => { $('#done').disabled = !e.target.value; };
+    inert($('#done'), () => { slides = { name: file.name, title: $('#preview input').value, pages }; composer(); });
+  };
+}
 function publish() {
   const body = [...$('.editor').children].map(p => p.innerText.replace(/\n$/, '').trimEnd()), text = body.join('\n');
   if (text.includes('DUPLICATE')) return toast('Unable to share: this is a duplicate of your last post. <a href="/feed/update/urn:li:share:11/">View post</a>');
-  if (text.includes('WRONG')) return toast('Something went wrong. Please try again.');
+  if (text.includes('WRONG')) return toast('Something went wrong. Please try again. <a href="/feed/update/urn:li:share:11/">View post</a>');
   if (text.includes('SILENT')) return;
   const said = decodeURIComponent((cookies.match(/said=([^;]+)/) || [])[1] || '');
   if (said) toast(said);
@@ -62,11 +108,14 @@ function publish() {
   setTimeout(() => {
     $('[role=progressbar]')?.remove();
     app.innerHTML = '';
-    fetch('https://www.linkedin.com/sent?' + new URLSearchParams({ body: JSON.stringify({ company, body, files, alt }) }));
+    fetch('https://www.linkedin.com/sent?' + new URLSearchParams({ body: JSON.stringify({ company, body, files, alt, poll, slides }) }));
     if (text.includes('NEWBOX')) { files = []; composer(); } else toast('Post successful.' + (text.includes('NOLINK') ? '' : link));
   }, text.includes('SLOW') ? 7000 : video ? 5000 : text.includes('LINGER') ? 2000 : 200);
 }
-if (company && path.endsWith('/admin/page-posts/published/')) { app.innerHTML = '<div role="button">Start a post</div>'; inert(app.firstChild, composer); }
+if (company && cookies.includes('create=1')) {
+  app.innerHTML = '<button role="link"><span>Create</span></button>';
+  inert(app.firstChild, () => { app.innerHTML = '<div role="dialog"><p>Start a post</p><p>Create an event</p></div>'; inert($('p'), composer); });
+} else if (company && path.endsWith('/admin/page-posts/published/')) { app.innerHTML = '<div role="button">Start a post</div>'; inert(app.firstChild, composer); }
 else if (company) app.innerHTML = '<h1>Public page</h1>';
 else if (!path.startsWith('/checkpoint')) setTimeout(composer, 600);
 </script>

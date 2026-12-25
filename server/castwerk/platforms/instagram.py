@@ -1,7 +1,7 @@
 """Instagram: posts, carousels and reels through the website, stories through the interface of the app.
 
-The website cannot post stories, highlights or link stickers. For these, the library instagrapi talks to
-Instagram like the phone app does. It gets the session of the browser profile, so there is only one sign-in.
+Stories with link and poll stickers and highlights do not go through the website. For these, the library instagrapi talks
+to Instagram like the phone app does. It gets the session of the browser profile, so there is only one sign-in.
 """
 
 from __future__ import annotations
@@ -19,12 +19,33 @@ from ..media import MediaRule, thumbnail
 from ..web import Web, tab
 from ._meta import Answers, close_popups, confirmed, created_media, signed_in, typed
 from ._page import length
-from .base import Driver, DriverError, File, Job, NeedsHuman, NeedsLogin, Option, PageChanged, Platform, PostType, Rejected, Result, left_out
+from .base import (
+    Driver,
+    DriverError,
+    File,
+    Job,
+    NeedsHuman,
+    NeedsLogin,
+    Option,
+    PageChanged,
+    Platform,
+    PostType,
+    Rejected,
+    Result,
+    answers,
+    left_out,
+)
 
 HOME = "https://www.instagram.com/"
 CREATED = re.compile(r"instagram\.com/api/v1/(media|web/create)/configure")
 LIMIT, HASHTAGS, ALT = 2200, 5, 1000  # 30 hashtags until December 2025
 WAIT = 240  # seconds for the answer to a sent post, a video gets more
+# Of a poll sticker. Instagram names no limits, so the lengths are our own cautious choice.
+QUESTION, ANSWERS, ANSWER = 80, 4, 24
+# Where stickers go, as parts of the screen. The link sits in the middle by itself, together with a poll it moves up.
+POLL_PLACE = {"x": 0.5, "y": 0.63, "width": 0.7, "height": 0.3}
+LINK_ABOVE_POLL = {"y": 0.26}
+LOOKS, PAUSE = 4, 5  # how often to look for the poll in the story, and the seconds before each time
 
 EXTRAS = (
     Option("comment", "First comment", kind="textarea", max_length=2200, help="Posted right after the post, for example for hashtags."),
@@ -37,9 +58,17 @@ def measure(_post_type: str, text: str, _link: str, _options: dict) -> int:
     return length(typed(text))
 
 
+def poll_of(options: dict) -> tuple[str, list[str]]:
+    """The question and the answers of the poll sticker. Without them a story has none."""
+    return " ".join(str(options.get("question") or "").split()), answers(options)
+
+
 def problems(post_type: str, text: str, _link: str, options: dict) -> list[str]:
     if post_type == "story":
-        return []
+        question, given = poll_of(options)
+        if question and not given:
+            return ["the poll sticker has a question, but no answers"]
+        return ["the poll sticker has answers, but no question"] if given and not question else []
     counts = {"the text": text, "the first comment": str(options.get("comment") or "")}
     counts = {name: len(re.findall(r"#\w", words)) for name, words in counts.items()}
     return [f"Instagram takes at most {HASHTAGS} hashtags, {name} has {count}" for name, count in counts.items() if count > HASHTAGS]
@@ -100,14 +129,20 @@ PLATFORM = Platform(
             options=(
                 Option("link", "Link sticker", help="Full address with https://, shown as a sticker that people can tap. Empty = the link of the post."),
                 Option("highlight", "Add to highlight", max_length=16, help="Name of the highlight. It is created when it does not exist."),
+                Option("question", "Question of a poll sticker", max_length=QUESTION, help="A story without a poll has neither a question nor answers."),
+                Option(
+                    "answers", "Answers", kind="answers", min_items=2, max_items=ANSWERS, max_length=ANSWER,
+                    help="For the poll sticker. Instagram names no limit for the length, so Castwerk uses a cautious one.",
+                ),
             ),
             alt_text="",
             method="token",  # there is no page to hand over, so the editor offers no assist mode
             default_mode="auto",
             note=(
-                "Higher risk: the website has no stories, so Castwerk uses the interface of the phone app through the unofficial"
+                "Higher risk: for stories Castwerk does not use the website, but the interface of the phone app through the unofficial"
                 " library instagrapi. Instagram may ask you to confirm the sign-in in the app. Stories cannot be handed over to you:"
-                " they are always sent automatically."
+                " they are always sent automatically. Look at your first story with a poll in the app: how the sticker looks is not"
+                " tested, and neither are polls with three or four answers, on a video, or together with a link."
             ),
         ),
     ),
@@ -115,13 +150,13 @@ PLATFORM = Platform(
 
 
 async def publish(job: Job) -> Result:
+    if wrong := problems(job.post_type, job.text, job.link, job.options):
+        raise Rejected(wrong[0])
     if job.post_type == "story":
         return await _story(job)
     text = typed(job.text)
     if length(text) > LIMIT:
         raise Rejected("the text is too long for Instagram")
-    if wrong := problems(job.post_type, job.text, job.link, job.options):
-        raise Rejected(wrong[0])
     async with tab(job, f"{HOME}?hl=en") as web:
         await signed_in(web, "create")
         await close_popups(web)
@@ -298,7 +333,8 @@ async def _story(job: Job) -> Result:
     if job.mode == "assist":
         raise Rejected("a story has no page on which you could press the button", hint="Set this post to automatic.")
     file, highlight = job.files[0], str(job.option("highlight")).strip()
-    links = _links(job.link)
+    polls = _polls(job.options)
+    links = _links(job.link, LINK_ABOVE_POLL if polls else {})
     async with job.browsers.attached(job.account["id"]) as context:
         cookies = await context.cookies(HOME)
     session = next((cookie["value"] for cookie in cookies if cookie["name"] == "sessionid"), "")
@@ -312,7 +348,7 @@ async def _story(job: Job) -> Result:
         try:
             client = await asyncio.to_thread(_connect, session, memory)
             job.commit()
-            story = await asyncio.to_thread(_send, client, file, cover, links, memory)
+            story = await asyncio.to_thread(_send, client, file, cover, links, polls, memory)
         except Exception as error:
             known = _explain(error)
             if known is None:
@@ -321,6 +357,8 @@ async def _story(job: Job) -> Result:
                 job.uncommit()
             raise known from error
     warnings = []
+    if polls and (missing := await _missing(client, story.id, polls[0].options, bool(links))):
+        warnings.append(f"The story is online, but {missing}. Please look at the story in the app.")
     if highlight:
         try:
             await asyncio.to_thread(_highlight, client, highlight, story.id)
@@ -339,14 +377,44 @@ def _library():
     return instagrapi
 
 
-def _links(address: str) -> list:
+def _links(address: str, place: dict) -> list:
     library = _library()
     if not address:
         return []
     try:
-        return [library.types.StoryLink(webUri=address if "://" in address else f"https://{address}")]
+        return [library.types.StoryLink(webUri=address if "://" in address else f"https://{address}", **place)]
     except ValueError as error:
         raise Rejected("the address for the link sticker is not valid") from error
+
+
+def _polls(options: dict) -> list:
+    question, given = poll_of(options)
+    if not given:
+        return []
+    different = len({answer.casefold() for answer in given}) == len(given)
+    if not 2 <= len(given) <= ANSWERS or not different or length(question) > QUESTION or max(map(length, given)) > ANSWER:
+        raise Rejected(f"a poll sticker takes a question of {QUESTION} characters and 2 to {ANSWERS} different answers of {ANSWER}")
+    return [_library().types.StoryPoll(question=question, options=given, **POLL_PLACE)]
+
+
+async def _missing(client, story_id: str, given: list[str], link: bool) -> str:
+    """Ask Instagram for the story and say what it lacks. The one that the upload returns only repeats our own request."""
+    found = "Castwerk could not check its poll"
+    for _ in range(LOOKS):
+        await asyncio.sleep(PAUSE)
+        try:
+            story = await asyncio.to_thread(client.story_info, story_id, use_cache=False)
+        except Exception as error:
+            if {kind.__name__ for kind in type(error).__mro__} & (SIGNED_OUT | CHECK | BLOCKED):
+                break
+            continue  # a new story appears with a delay, and a connection may break off
+        if any(poll.id and [" ".join(str(answer).split()) for answer in poll.options] == given for poll in story.polls):
+            if story.links or not link:
+                return ""
+            found = "its link could not be found in it"
+        else:
+            found = "its poll could not be found in it"
+    return found
 
 
 def _connect(session: str, memory: Path):
@@ -370,11 +438,11 @@ def _remember(client, memory: Path) -> None:
         client.dump_settings(memory)
 
 
-def _send(client, file: File, cover: Path, links: list, memory: Path):
+def _send(client, file: File, cover: Path, links: list, polls: list, memory: Path):
     try:
         if file.kind == "video":
-            return client.video_upload_to_story(file.path, thumbnail=cover, links=links)
-        return client.photo_upload_to_story(file.path, links=links)
+            return client.video_upload_to_story(file.path, thumbnail=cover, links=links, polls=polls)
+        return client.photo_upload_to_story(file.path, links=links, polls=polls)
     finally:
         _remember(client, memory)
 

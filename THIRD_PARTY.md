@@ -20,6 +20,9 @@ container. Among them are ffmpeg (GPL), TigerVNC (GPL), Openbox (GPL), and Chrom
 
 `deploy/seccomp-chromium.json` is the default profile of Moby (Apache-2.0, https://github.com/moby/moby) with one rule added for the sandbox of Chromium.
 
+pypdfium2 (Apache-2.0 or BSD-3-Clause, https://github.com/pypdfium2-team/pypdfium2) contains PDFium (BSD-3-Clause and Apache-2.0) and the
+libraries it is built from. Their licenses are next to it in the container.
+
 ## Knowledge about websites
 
 The order of steps and the names of buttons on some websites were learned from these projects:
@@ -30,6 +33,21 @@ The order of steps and the names of buttons on some websites were learned from t
 * vespera, © 2026 Vespera Contributors, MIT, https://github.com/JhinxDev/vespera
 * reddit-bot, © 2023 Mark Melnic, MIT, https://github.com/markmelnic/reddit-bot
 * opencli, Apache-2.0, https://github.com/jackwener/opencli
+* agent-skills, MIT, https://github.com/khasky/agent-skills
+* last-one-click, MIT, https://github.com/shibuhachi-works/last-one-click
+* axi-any-website, MIT, https://github.com/arda-tuz/axi-any-website
+* x-rest-api, MIT, https://github.com/KilimcininKorOglu/x-rest-api
+* xrs, MIT, https://github.com/TheGreatSageEqualToHeaven/xrs
+* Astra-Deck, MIT, https://github.com/SysAdminDoc/Astra-Deck
+* bycoda, MIT, https://github.com/bahadryalcn/bycoda
+* automatedLinkedIn, MIT, https://github.com/dharmendrashah/automatedLinkedIn
+* AI-Driven-LinkedIn-Post-Engine, MIT, https://github.com/amansharma2005/AI-Driven-LinkedIn-Post-Engine
+* linkedin_engagement_manager, MIT, https://github.com/christopherqueenconsulting/linkedin_engagement_manager
+* skills, MIT, https://github.com/HT-Moh/skills and https://github.com/amigoscode/skills
+* capture, MIT, https://github.com/crouton-labs/capture
+* hackathon-auto-archiver, MIT, https://github.com/djhmateer/hackathon-auto-archiver
+* PostyBirb, BSD-3-Clause, https://github.com/mvdicarlo/postybirb
+* Danbooru, BSD-2-Clause, https://github.com/danbooru/danbooru
 
 ### MIT License
 

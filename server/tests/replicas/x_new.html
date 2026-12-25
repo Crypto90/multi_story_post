@@ -1,0 +1,41 @@
+<!doctype html><title>Create post / X</title>
+<main><textarea aria-label="What’s happening?" placeholder="What’s happening?"></textarea><button>Post</button><button aria-label="Add poll">poll</button><input type="text" placeholder="Search"></main>
+<div id="layer"></div>
+<script>
+// The rebuilt editor: no test ids, and Home behind it has fields and buttons with the same names. The cookie “scene” chooses between
+// what the sources report: the number of fields that are there at once, and how the length is set. “foreign” has no word that the driver knows.
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '', $ = s => document.querySelector(s), all = s => [...document.querySelectorAll(s)];
+const foreign = scene === 'foreign', filled = () => all('#poll input').filter(e => e.value.trim()).map(e => e.value);
+$('#layer').innerHTML = `<div role="dialog" aria-label="Create post"><div id="field"></div><div id="poll"></div>
+  <button id="add" ${foreign ? '' : 'aria-label="Add poll"'}><svg data-icon="icon-poll" width="20" height="20"></svg></button><button id="go" disabled>${foreign ? 'Posten' : 'Post'}</button></div>`;
+function field(text) {
+  $('#field').innerHTML = `<textarea aria-label="${foreign ? '…' : $('#poll input') ? 'Ask a question' : 'What’s happening?'}"></textarea>`;
+  $('#field textarea').value = text;
+}
+field('');
+const choice = () => { const n = all('#poll input').length + 1; $('#choices').insertAdjacentHTML('beforeend', `<input type="text" maxlength="25" placeholder="${foreign ? '…' : 'Choice'} ${n}${n > 2 ? ' (optional)' : ''}">`); };
+const box = (name, most, value) => `<label>${name}<select>${[...Array(most + 1).keys()].map(n => `<option value="${n}" ${n === value ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+const length = () => ({ boxes: box('Days', 7, 1) + box('Hours', 23, 0) + box('Minutes', 59, 0), 'nameless-boxes': box('', 7, 1) + box('', 23, 0) + box('', 59, 0), 'no-length': '' })[scene]
+  ?? `<button id="ends">${foreign ? '…' : 'Ends in'} ${scene === 'three-days' ? '3d' : '24h'}</button>`;
+$('#add').onclick = () => {
+  if ($('#poll input')) return;
+  $('#poll').innerHTML = `<div id="choices"></div>${scene === 'four' ? '' : '<button id="more">Add choice</button>'}${length()}`;
+  for (let n = 0; n < (scene === 'four' ? 4 : 2); n++) choice();
+  $('#more') && ($('#more').onclick = () => { choice(); if (all('#poll input').length === 4) $('#more').remove(); });
+  field($('#field textarea').value);
+  refresh();
+};
+const refresh = () => $('#go').disabled = !$('#field textarea').value.trim() || !!$('#poll input') && all('#poll input').slice(0, 2).some(e => !e.value.trim());
+$('#layer').oninput = refresh;
+$('#go').onclick = async () => {
+  const text = $('#field textarea').value, labels = filled(), boxes = all('#poll select').map(e => +e.value);
+  $('#layer').innerHTML = '';
+  let card_uri;
+  if (labels.length) {
+    const data = { 'twitter:card': `poll${labels.length}choice_text_only`, 'twitter:long:duration_minutes': boxes.length ? boxes[0] * 1440 + boxes[1] * 60 + boxes[2] : 1440 };
+    labels.forEach((label, n) => data[`twitter:string:choice${n + 1}_label`] = label);
+    card_uri = (await (await fetch('https://caps.x.com/v2/cards/create.json', { method: 'POST', body: new URLSearchParams({ card_data: JSON.stringify(data) }) })).json()).card_uri;
+  }
+  await fetch('/i/api/graphql/Ab-1_c/CreateTweet', { method: 'POST', body: JSON.stringify({ text, variables: { card_uri } }) });
+};
+</script>

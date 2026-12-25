@@ -1,0 +1,107 @@
+<!doctype html><title>Create Story | Facebook</title>
+<style>
+body{margin:0} [role=button]{display:inline-block;padding:4px;cursor:pointer} .hidden{display:none} #page{display:flex;margin-top:40px}
+#form{width:360px} #tools>div{display:block} #main{flex:1;height:800px} #frame{position:relative;background:#888} #frame>*{width:100%;height:100%;display:block}
+.tile{width:220px;height:330px} .tile img{width:220px;height:200px} [role=dialog]{position:fixed;inset:0;background:#fffc} #toast{position:fixed;bottom:0;left:0}
+</style>
+<div role="banner"><div role="navigation" id="header"><div role="button" aria-label="Menu">=</div></div></div>
+<div id="page"></div>
+<div id="toast"></div>
+<script>
+// Behaves like facebook.com/stories/create as described in December 2026: a form next to a preview, a button that waits for
+// the upload, a photo that is sent only after the click, and a page that moves on without telling whether the story arrived.
+const scene = (document.cookie.match(/scene=([^;]+)/) || [])[1] || '', is = (...names) => names.includes(scene), $ = s => document.querySelector(s);
+const PICTURE = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="9" height="16"/>';
+const foreign = is('foreign', 'foreign-label'), words = foreign ? { share: 'Xqzwv', discard: 'Vrrtl', alt: 'Bnmkt', ai: 'Plk Wert' } : { share: 'Share to story', discard: 'Discard', alt: 'Alternative text', ai: 'Add AI label' };
+if (is('drops-page')) document.cookie = 'i_user=; domain=.facebook.com; path=/; max-age=0';
+if (is('becomes-page')) document.cookie = 'i_user=99; domain=.facebook.com; path=/';
+const acting = (document.cookie.match(/i_user=(\d+)/) || [])[1];
+if (is('asks-again')) { document.body.innerHTML = '<form><input name="email"><input name="pass" type="password"></form>'; throw Error('signed out'); }
+if (is('checkpoint')) { location.replace('https://www.facebook.com/checkpoint/1501092823525282/'); throw Error('checkpoint'); }
+let file = null, moved = 0, alt = '', custom = false, sent = 0, ready = false;
+
+if (is('led-away') && !sessionStorage.seen || is('never-there')) { sessionStorage.seen = 1; location.replace('https://www.facebook.com/'); }
+if (is('leaves-later') && !sessionStorage.seen) { sessionStorage.seen = 1; setTimeout(() => location.replace('https://www.facebook.com/'), 1500); }
+
+const old = is('old');  // the form was a navigation until the end of October 2026
+$('#page').innerHTML = `${is('wrapped') ? '<div>' : ''}<div ${old ? 'role="navigation"' : 'role="region" aria-label="Stories Creation Form"'} id="form">
+    <h2>Your story</h2><div role="button" aria-label="Story privacy settings" aria-haspopup="dialog" id="privacy"><svg width="9" height="9"></svg></div>
+    <p>${is('robot-name') ? 'KI-Kunst AI' : !acting ? 'Max' : acting === '99' ? 'My Page' : decodeURIComponent((document.cookie.match(/other=([^;]+)/) || [])[1] || 'Another Page')}</p><div id="tools"></div><div id="foot"></div></div>${is('wrapped') ? '</div>' : ''}
+  <div role="main" aria-label="Stories Creation Preview" id="main"></div>`;
+$('#privacy').onclick = () => { throw Error('nobody asked for that'); };
+$('#main').innerHTML = `<div role="button" class="tile" id="media"><img src='${PICTURE}'>Create a photo or video story</div><div role="button" class="tile"><img src='${PICTURE}'>Create a text story</div>
+  <input type="file" class="hidden" accept="image/*,image/heif,image/heic${is('photos-only') ? '' : ',video/*,video/mp4,video/x-m4v'}">`;
+$('#media').onclick = () => { throw Error('opens a window of the system'); };
+if (is('share-anyway')) $('#foot').innerHTML = '<div role="button" aria-busy="false">Share to story</div>';
+if (is('slow')) { const field = $('input'); field.remove(); setTimeout(() => $('#main').append(field), 1800); }
+$('#page').addEventListener('change', e => { if (e.target.type === 'file') choose(e.target.files[0]); });
+if (is('late-notice')) setTimeout(() => dialog('<p>Now you can see who has watched your story.</p><div role="button" id="fine">OK</div>', '#fine', () => {}), 4000);
+if (is('notice', 'covered')) dialog(`<p>Now you can see who has watched your story.</p><div role="button" id="fine">${is('covered') ? 'Xqz' : 'OK'}</div>`, '#fine', () => {});
+
+function dialog(html, button, then) {
+  document.body.insertAdjacentHTML('beforeend', `<div role="dialog">${html}</div>`);
+  $(button).onclick = () => { $('[role=dialog]').remove(); then(); };
+}
+function toast(text) { $('#toast').innerHTML = `<span>${text}</span><div role="button">Try Again</div>`; setTimeout(() => { $('#toast').innerHTML = ''; }, 10000); }
+
+function choose(chosen) {
+  if (is('wrong-file')) return toast('This file type is not supported. Please select a photo or video instead.');
+  if (is('offline')) return toast('You are currently offline. Please check your connection and try again.');
+  if (is('nothing', 'share-anyway')) return;
+  file = chosen;
+  addEventListener('beforeunload', e => e.preventDefault());
+  $('#tools').innerHTML = ['Add text', 'Add music', words.alt].map(name => `<div role="button" aria-disabled="true"><svg width="9" height="9"></svg><span>${foreign && name !== words.alt ? 'Zzz' : name}</span></div>`).join('')
+    + (is('other-switch', 'robot-name') ? '<div><span>Share to Instagram</span><input type="checkbox" role="switch" id="instagram"></div>' : '')
+    + (is('no-label', 'other-switch', 'robot-name', 'bare') ? '' : `<div role="button" id="ai"><svg width="9" height="9"></svg><span>${words.ai}</span><p>${foreign ? 'Lkj wert' : 'We require you to label certain realistic content that is made with AI.'}</p>
+       <input type="checkbox" role="switch" style="opacity:0" ${is('labelled', 'stuck-label') ? 'checked' : ''}></div>`);
+  if (is('no-alt')) $('#tools').children[2].remove();
+  const label = $('#ai input');
+  if (label && is('stubborn', 'stuck-label')) label.onclick = e => e.preventDefault();
+  if (label && is('forgets')) label.onchange = () => setTimeout(() => { label.checked = false; }, 300);
+  [...$('#tools').querySelectorAll('[aria-disabled]')].forEach(tool => { tool.onclick = () => { if (ready && tool.innerText.includes(words.alt)) panel(tool); else if (ready) throw Error('changes the picture'); }; });
+  const busy = is('names-only', 'bare') ? '' : 'aria-busy="false"', row = `<div role="button" class="discard">${words.discard}</div><div role="button" class="share" ${busy} aria-disabled="true">${words.share}</div>`;
+  $('#foot').innerHTML = row;
+  const tag = file.type.startsWith('video') ? 'video' : is('canvas') ? 'canvas' : 'img';
+  $('#main').innerHTML = `<div id="frame"><${tag}></${tag}></div>` + (is('narrow') ? `<div id="narrow">${row}</div>` : '');
+  if (tag !== 'canvas') $('#frame').firstChild.src = URL.createObjectURL(file);
+  // The frame takes its size in steps, and the photo is sent in the shape it has at the click.
+  let step = 0;
+  const grow = () => { $('#frame').style.cssText = `width:${200 + 20 * step}px;height:${Math.round((200 + 20 * step) * 16 / 9)}px`; moved = performance.now(); if (++step < 8 || is('restless')) { step %= 12; setTimeout(grow, 100); } };
+  grow();
+  for (const share of document.querySelectorAll('.share')) share.onclick = () => share.getAttribute('aria-disabled') || press(share);
+  for (const discard of document.querySelectorAll('.discard')) discard.onclick = () => { throw Error('throws the story away'); };
+  if (is('upload-breaks')) { setTimeout(() => toast("Your video couldn't be uploaded to your story"), 700); return; }
+  if (is('stuck')) return;
+  setTimeout(() => { ready = true; document.querySelectorAll('[aria-disabled]').forEach(e => e.removeAttribute('aria-disabled')); }, 1000);
+}
+
+function panel(tool) {
+  $('#foot').className = is('alt-covers') && !$('#panel') ? 'hidden' : '';
+  if ($('#panel')) { $('#panel').remove(); return; }  // the tool closes it as well
+  if (is('late-alt') && !tool.dataset.tried) { tool.dataset.tried = 1; return; }
+  tool.insertAdjacentHTML('afterend', `<div id="panel"><label><input type="radio" name="GENERATED" checked>May be an image of a test</label><label><input type="radio" name="CUSTOM">Custom</label>
+    <textarea disabled ${is('short-alt', 'alt-covers') ? 'maxlength="5"' : ''}></textarea>${is('no-done', 'bare') ? '' : '<div role="button">Back</div><div role="button" id="done">Done</div>'}</div>`);
+  const [own, chosen] = $('#panel').querySelectorAll('input');
+  chosen.onclick = () => { own.checked = false; $('textarea').disabled = false; };
+  if ($('#done')) $('#done').onclick = () => { custom = chosen.checked; alt = $('textarea').value; $('#panel').remove(); };
+}
+
+function press(share) {
+  const label = $('#ai input'), box = $('#frame').getBoundingClientRect();
+  const variables = JSON.stringify({
+    name: file.name, type: file.type, clicks: ++sent, still: Math.round(performance.now() - moved), shape: +(box.height / box.width).toFixed(2), page: document.cookie.includes('i_user=99'),
+    alt: custom ? alt : null, ai: label ? label.checked : null, instagram: $('#instagram') ? $('#instagram').checked : null,
+  });
+  share.setAttribute('aria-busy', 'true'); share.setAttribute('aria-disabled', 'true'); share.innerHTML = '<svg width="9" height="9"></svg>';
+  const again = () => { document.querySelectorAll('.share').forEach(e => { e.setAttribute('aria-busy', 'false'); e.removeAttribute('aria-disabled'); e.textContent = words.share; }); };
+  const leave = () => { history.pushState({}, '', '/stories'); $('#page').innerHTML = '<div role="main"><div role="button">Your story 1 new</div><a href="/stories/create/">+</a></div>'; };
+  const post = () => fetch('/api/graphql/', { method: 'POST', body: new URLSearchParams({ fb_api_req_friendly_name: 'StoriesCreateMutation', variables }) }).then(r => r.text());
+  if (is('silent')) { leave(); return; }  // nothing is ever sent, and the page looks as always
+  if (is('early')) { leave(); setTimeout(() => post().catch(() => toast("Your photo couldn't be uploaded to your story")), 800); return; }
+  setTimeout(() => {
+    if (is('photo-breaks')) { again(); toast("Your photo couldn't be uploaded to your story"); return; }
+    if (is('says-posted')) { leave(); toast('Your post has been published.'); return; }
+    post().then(leave, () => { again(); toast("Your photo couldn't be uploaded to your story"); });
+  }, 600);
+}
+</script>
