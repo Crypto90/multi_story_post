@@ -6,6 +6,8 @@ import { setTheme, theme } from '../theme'
 import { deviceZone, sameClock, showMoment, WEEKDAYS, zoneName } from '../time'
 import type { ApiKey, Brand, Settings, Slot } from '../types'
 import { Field, Icon, Segmented, Sheet, Switch } from '../ui'
+import { Backup } from './Backup'
+import { GoingLive } from './GoingLive'
 
 export function SettingsPage({ onSignedOut }: { onSignedOut: () => void }) {
   const store = useStore()
@@ -19,8 +21,10 @@ export function SettingsPage({ onSignedOut }: { onSignedOut: () => void }) {
         <Appearance />
         <Brands />
         <General save={save} />
+        <GoingLive />
         <Phone />
         <Keys />
+        <Backup />
         <Password />
         <About />
       </div>

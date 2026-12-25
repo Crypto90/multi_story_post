@@ -26,7 +26,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 from starlette.requests import ClientDisconnect
 
-from . import __version__, clock, desktop
+from . import __version__, backup, checkup, clock, desktop, live
 from .browser import BrowserBusy, BrowserError, Browsers
 from .compose import check_target
 from .config import Config
@@ -202,6 +202,9 @@ class SettingsBody(BaseModel):
     notify_on: Literal["problems", "all", "never"] | None = None
     cache_gb: int | None = Field(default=None, ge=1, le=1000)
     pause: bool | None = None
+    checkup: Literal["never", "weekly"] | None = None
+    checkup_day: int | None = Field(default=None, ge=0, le=6)
+    checkup_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 class PhoneBody(BaseModel):
@@ -229,7 +232,7 @@ class BodyLimit:
         self.app, self.limit = app, limit
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] != "http" or scope["path"] == "/api/media":
+        if scope["type"] != "http" or scope["path"] in ("/api/media", "/api/restore"):
             await self.app(scope, receive, send)
             return
         received = 0
@@ -257,6 +260,7 @@ def _local_name(host: str) -> bool:
 
 def create_app(config: Config | None = None) -> FastAPI:
     config = config or Config()
+    backup.finish_restore(config)  # before anything opens the database
     db = Database(config.db_path)
     bus, vault, sessions = Bus(), Vault(config.data_dir), Sessions(db)
     keys = ApiKeys(db)
@@ -264,6 +268,8 @@ def create_app(config: Config | None = None) -> FastAPI:
     phone = Phone(config, db)
     drawing = asyncio.Semaphore(2)  # thumbnails at the same time
     publisher = Publisher(config, db, bus, vault, browsers, pipeline, phone)
+    checks = checkup.Checkup(config, db, bus, vault, browsers, pipeline, phone, publisher)
+    watcher = live.Watcher(db, bus, vault, publisher)
 
     if config.password:
         stored = db.setting("password")
@@ -302,7 +308,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def serving():
-        tasks = [asyncio.create_task(publisher.run()), asyncio.create_task(housekeeping())]
+        tasks = [asyncio.create_task(job) for job in (publisher.run(), housekeeping(), checks.run(), watcher.run())]
         yield
         for task in tasks:
             task.cancel()
@@ -1102,6 +1108,10 @@ def create_app(config: Config | None = None) -> FastAPI:
                 bus.unsubscribe(queue)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    app.include_router(checkup.routes(checks))
+    app.include_router(live.routes(watcher))
+    app.include_router(backup.routes(config, db, publisher, browsers, lambda request: sessions.valid(request.cookies.get(COOKIE)), _local_name))
 
     # ------------------------------------------------------------ web interface
 

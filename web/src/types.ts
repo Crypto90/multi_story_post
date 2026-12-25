@@ -90,6 +90,8 @@ export type Media = {
   has_audio: number
   /** Of a PDF */
   pages: number
+  /** Made with the picture editor, which can open it again */
+  design: string
   created_at: string
 }
 export type TargetStatus =
@@ -109,7 +111,8 @@ export type Target = {
   hint: string
   shot: string
 }
-export type PostState = 'draft' | 'scheduled' | 'running' | 'done' | 'failed' | 'uncertain' | 'waiting' | 'missed' | 'cancelled'
+/** 'live': waits until the stream starts */
+export type PostState = 'draft' | 'live' | 'scheduled' | 'running' | 'done' | 'failed' | 'uncertain' | 'waiting' | 'missed' | 'cancelled'
 export type Post = {
   id: number
   brand_id: number
@@ -117,7 +120,8 @@ export type Post = {
   text: string
   link: string
   media: number[]
-  status: 'draft' | 'scheduled'
+  status: 'draft' | 'live' | 'scheduled'
+  on_live: '' | 'once' | 'always'
   state: PostState
   scheduled_at: string | null
   timezone: string
@@ -134,6 +138,10 @@ export type Settings = {
   notify_on: 'problems' | 'all' | 'never'
   cache_gb: number
   pause: boolean
+  checkup: 'never' | 'weekly'
+  /** 0 = Monday */
+  checkup_day: number
+  checkup_time: string
 }
 export type State = {
   /** true until a password was chosen */

@@ -19,7 +19,7 @@ ALLOWED = (
     ("GET", r"/api/posts/\d+"),
     ("GET", r"/api/targets/\d+/log"),
     ("GET", r"/api/shots/[0-9a-f]+\.jpg"),
-    ("POST", r"/api/(media|check|posts)"),
+    ("POST", r"/api/(media|check|posts|live)"),
     ("POST", r"/api/posts/\d+/(move|duplicate)"),
     ("POST", r"/api/targets/\d+/(retry|cancel|confirm|rehearse|assist)"),
     ("PUT", r"/api/posts/\d+"),

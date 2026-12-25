@@ -127,6 +127,23 @@ SCHEMA = [
     ALTER TABLE posts ADD COLUMN repeat_time TEXT NOT NULL DEFAULT '';
     """,
     "ALTER TABLE media ADD COLUMN pages INTEGER NOT NULL DEFAULT 0;",  # of a PDF
+    """
+    -- The last rehearsal of each post type of an account, see checkup.py
+    CREATE TABLE checks (
+        id INTEGER PRIMARY KEY,
+        account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        post_type TEXT NOT NULL,
+        status TEXT NOT NULL,
+        message TEXT NOT NULL DEFAULT '',
+        hint TEXT NOT NULL DEFAULT '',
+        shot TEXT NOT NULL DEFAULT '',
+        checked_at TEXT,
+        UNIQUE(account_id, post_type));
+    -- '', or a post that waits until the stream starts: 'once' or 'always', see live.py
+    ALTER TABLE posts ADD COLUMN on_live TEXT NOT NULL DEFAULT '';
+    -- What the picture was made from, so that it can be opened and changed again
+    ALTER TABLE media ADD COLUMN design TEXT NOT NULL DEFAULT '';
+    """,
 ]
 
 JSON_FIELDS = {"options", "media"}

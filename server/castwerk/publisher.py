@@ -56,6 +56,9 @@ SETTINGS = {
     "notify_on": "problems",  # problems | all | never
     "cache_gb": 5,
     "pause": False,
+    "checkup": "never",  # never | weekly
+    "checkup_day": 0,  # 0 = Monday
+    "checkup_time": "10:00",
 }
 FINAL = ("done", "failed", "uncertain", "missed", "cancelled")
 

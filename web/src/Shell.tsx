@@ -5,6 +5,7 @@ import { useStore } from './store'
 import { Icon, Toasts, useNow, type IconName } from './ui'
 import { Accounts } from './pages/Accounts'
 import { Composer } from './pages/Composer'
+import { DesignPage } from './pages/Design'
 import { Library } from './pages/Library'
 import { Planner, openWork } from './pages/Planner'
 import { PostSheet } from './pages/PostSheet'
@@ -21,7 +22,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }) {
   const waiting = useMemo(() => openWork(store.posts).length, [store.posts])
   const needLogin = store.accounts.filter((account) => account.status === 'needs_login').length
   const now = useNow()
-  const shown = page === 'post' ? 'plan' : page
+  const shown = page === 'post' ? 'plan' : page === 'design' ? 'media' : page
   const title = PAGES.find(([name]) => name === shown)?.[1] ?? 'Planner'
 
   useEffect(() => {
@@ -62,6 +63,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }) {
           </div>
         )}
         {shown === 'compose' ? <Composer key={id || 'new'} id={Number(id) || 0} query={query} />
+          : page === 'design' ? <DesignPage key={id || 'new'} id={Number(id) || 0} query={query} />
           : shown === 'media' ? <Library />
           : shown === 'accounts' ? <Accounts />
           : shown === 'settings' ? <SettingsPage onSignedOut={onSignedOut} />

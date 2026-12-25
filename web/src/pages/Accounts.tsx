@@ -5,6 +5,7 @@ import { useStore } from '../store'
 import { showMoment } from '../time'
 import type { Account, Option, Options, Platform } from '../types'
 import { Badge, Empty, Field, Icon, OptionFields, Sheet } from '../ui'
+import { Checkup } from './Checkup'
 
 const RISK = { low: ['Low risk', 'ok'], medium: ['Some risk', 'warn'], high: ['High risk', 'bad'] } as const
 const METHOD = { browser: 'You sign in through a browser window', token: 'Official and free, with a key you create', phone: 'Through your Android phone' }
@@ -26,6 +27,7 @@ export function Accounts() {
     <>
       <div className="top"><h1>Accounts</h1><button className="btn main-action" onClick={() => setAdding(true)}><Icon name="plus" />Add account</button></div>
       {!store.accounts.length && <Empty title="No accounts yet"><p>Add as many as you like, also several of the same platform. Every account gets its own separate browser, so they never mix.</p></Empty>}
+      {store.accounts.length > 0 && <Checkup />}
       {store.brands.map((brand) => {
         const accounts = store.accounts.filter((account) => account.brand_id === brand.id)
         if (!accounts.length) return null

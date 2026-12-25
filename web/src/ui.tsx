@@ -199,10 +199,10 @@ export function useNow(): number {
   return now
 }
 
-const STATUS: Record<TargetStatus | 'scheduled', [string, string]> = {
-  draft: ['Draft', ''], scheduled: ['Planned', ''], queued: ['Planned', ''], running: ['On air now', 'air'], done: ['Posted', 'ok'], failed: ['Failed', 'bad'],
+const STATUS: Record<TargetStatus | 'scheduled' | 'live', [string, string]> = {
+  draft: ['Draft', ''], live: ['Waits for your stream', ''], scheduled: ['Planned', ''], queued: ['Planned', ''], running: ['On air now', 'air'], done: ['Posted', 'ok'], failed: ['Failed', 'bad'],
   uncertain: ['Check it', 'warn'], waiting: ['Your turn', 'air'], missed: ['Missed', 'warn'], cancelled: ['Cancelled', ''],
 }
-export const Status = ({ value }: { value: TargetStatus | 'scheduled' }) => <span className={`tag ${STATUS[value][1]}`}>{STATUS[value][0]}</span>
+export const Status = ({ value }: { value: TargetStatus | 'scheduled' | 'live' }) => <span className={`tag ${STATUS[value][1]}`}>{STATUS[value][0]}</span>
 
 export const Empty = ({ title, children }: { title: string; children: ReactNode }) => <div className="empty"><h2>{title}</h2>{children}</div>
