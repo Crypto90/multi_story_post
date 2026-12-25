@@ -476,7 +476,7 @@ async def test_file_names(page, change, name):
 
 
 @pytest.fixture(scope="session")
-def interface(tmp_path_factory) -> Path:
+def interface(tmp_path_factory, packages) -> Path:
     tmp = tmp_path_factory.mktemp("interface")
     build(tmp, "const { build } = await import('vite')\nawait build({ logLevel: 'error', build: { outDir: process.argv[1], emptyOutDir: true } })")
     return tmp

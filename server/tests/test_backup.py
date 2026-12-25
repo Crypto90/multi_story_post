@@ -23,7 +23,7 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from playwright.async_api import expect
-from test_design import WEB, interface  # noqa: F401
+from test_design import WEB, interface, packages  # noqa: F401
 from test_design import opened as browser
 
 from castwerk import app as app_module
