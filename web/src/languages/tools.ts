@@ -108,6 +108,7 @@ export const tools = {
   'Posts and designs that you have not saved are lost.': 'Beiträge und Bilder, die du noch nicht gespeichert hast, gehen verloren.',
   'The connection broke off. Looking whether Castwerk restarts with the backup …': 'Die Verbindung ist abgebrochen. Castwerk sieht nach, ob es mit der Sicherung neu startet …',
   'Nothing was changed, because the connection broke off. Try again.': 'Es wurde nichts geändert, weil die Verbindung abgebrochen ist. Versuch es noch einmal.',
+  'The backup is in place. Sign in with the password it was made with, or with the one from CASTWERK_PASSWORD if you have set that.': 'Die Sicherung ist wiederhergestellt. Melde dich mit dem Passwort an, das zu ihr gehört, oder mit dem aus CASTWERK_PASSWORD, falls du das gesetzt hast.',
   'The kept state is back. Sign in with the password it had.': 'Der aufgehobene Stand ist wieder da. Melde dich mit dem Passwort an, das er hatte.',
   'Castwerk is back. Sign in with the password from CASTWERK_PASSWORD.': 'Castwerk ist wieder da. Melde dich mit dem Passwort aus CASTWERK_PASSWORD an.',
   'Castwerk is paused. Look through the planner before you end the pause.': 'Castwerk ist pausiert. Sieh den Planer durch, bevor du die Pause beendest.',

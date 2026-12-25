@@ -226,7 +226,7 @@ class Phone:
             try:
                 return await phone._publish_story(job, app)
             finally:
-                if job.mode == "rehearse":  # or somebody finds this story in front of the last button and presses it
+                if job.mode == "rehearse" and phone.address:  # or somebody finds this story in front of the last button and presses it
                     with suppress(PhoneError):
                         await phone.shell("am", "force-stop", app["package"])
                         await phone.shell("input", "keyevent", "KEYCODE_HOME")

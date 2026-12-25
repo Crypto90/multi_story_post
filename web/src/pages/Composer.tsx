@@ -54,7 +54,7 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   const [stored, setStored] = useState(start.stored)
   const [draft, setDraft] = useState<Draft>(() => {
     if (stored) return unsaved ?? stored
-    return { ...unsaved!, ...fromQuery(query, unsaved!) }
+    return { ...unsaved!, ...fromQuery(query, unsaved!, store.accounts) }
   })
   const [offer, setOffer] = useState(!!stored && !!unsaved)
   const [older, setOlder] = useState(start.older)
@@ -86,8 +86,8 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   const asked = query.toString()
   useEffect(() => {
     if (!asked) return
-    setDraft((old) => ({ ...old, ...fromQuery(new URLSearchParams(asked), old) }))
-    setOlder((old) => old && { ...old, ...fromQuery(new URLSearchParams(asked), old) }) // a new picture belongs into both versions
+    setDraft((old) => ({ ...old, ...fromQuery(new URLSearchParams(asked), old, store.accounts) }))
+    setOlder((old) => old && { ...old, ...fromQuery(new URLSearchParams(asked), old, store.accounts) }) // a new picture belongs into both versions
     history.replaceState(null, '', id ? `#/compose/${id}` : '#/compose') // used once, or coming back here would undo what was changed since
   }, [asked, id])
   useEffect(() => {
@@ -99,7 +99,10 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
     if (older) sessionStorage.setItem(olderAs(id), JSON.stringify(older))
     else sessionStorage.removeItem(olderAs(id))
   }, [older, id])
-  useEffect(() => collect(keep, (files) => setDraft((old) => files.reduce(attach, old))), [keep])
+  useEffect(() => collect(keep, (files) => {
+    setDraft((old) => files.reduce(attach, old))
+    setOlder((old) => old && files.reduce(attach, old)) // they belong to those changes as well
+  }), [keep])
 
   const { want } = store
   useEffect(() => want([...draft.media, ...draft.picks.flatMap((pick) => ownMedia(pick) ?? [])]), [want, draft.media, draft.picks])
@@ -187,6 +190,7 @@ export function Composer({ id, query }: { id: number; query: URLSearchParams }) 
   })
   const showNewest = () => {
     const newest = fromPost(existing!, tz, store.brand(existing!.brand_id))
+    if (JSON.stringify(draft) !== JSON.stringify(stored)) setOlder(draft) // only looking at the other version loses nothing
     setStored(newest)
     setDraft(newest)
     setOffer(false)
@@ -416,7 +420,7 @@ const ownMedia = (pick: Pick) => pick.options.media as number[] | undefined
 
 /** Puts an uploaded file where it belongs. */
 function attach(draft: Draft, { pick, done }: Upload): Draft {
-  if (!pick) return { ...draft, media: [...draft.media, done!.id] }
+  if (!draft.picks.some((other) => keyOf(other) === pick && ownMedia(other))) return { ...draft, media: [...draft.media, done!.id] }
   return { ...draft, picks: draft.picks.map((other) => (keyOf(other) === pick && ownMedia(other) ? { ...other, options: { ...other.options, media: [...ownMedia(other)!, done!.id] } } : other)) }
 }
 
@@ -436,12 +440,12 @@ const isPoll = (type?: PostType) => !!type?.options.some((option) => option.kind
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
-function fromQuery(query: URLSearchParams, old: Draft): Partial<Draft> {
+function fromQuery(query: URLSearchParams, old: Draft, accounts: Account[]): Partial<Draft> {
   const day = query.get('day')
   const time = query.get('time')
   const brand = Number(query.get('brand'))
   const media = (query.get('media') ?? '').split(',').map(Number).filter(Boolean)
-  const pick = old.picks.some((other) => keyOf(other) === query.get('pick')) && query.get('pick') // the files are only for this account
+  const pick = old.picks.some((other) => keyOf(other) === query.get('pick') && accounts.some((account) => account.id === other.account_id)) && query.get('pick') // the files are only for this account
   const plus = (files: number[] = []) => [...new Set([...files, ...media])]
   return {
     ...(day && /^\d{4}-\d\d-\d\d$/.test(day) ? { day, when: 'schedule' as const } : {}),

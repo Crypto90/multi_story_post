@@ -49,7 +49,7 @@ export function Gate({ fresh, onDone }: { fresh: boolean; onDone: () => void }) 
         </div>
         {!fresh && back && (
           <div className="note stack tight" role="status">
-            <p>{back.keeps_password ? t('Castwerk is back. Sign in with the password from CASTWERK_PASSWORD.') : back.old ? t('The kept state is back. Sign in with the password it had.') : t('The backup is in place. Sign in with the password it was made with.')}</p>
+            <p>{back.lost ? t('The backup is in place. Sign in with the password it was made with, or with the one from CASTWERK_PASSWORD if you have set that.') : back.keeps_password ? t('Castwerk is back. Sign in with the password from CASTWERK_PASSWORD.') : back.old ? t('The kept state is back. Sign in with the password it had.') : t('The backup is in place. Sign in with the password it was made with.')}</p>
             <p>{t('Castwerk is paused. Look through the planner before you end the pause.')}</p>
           </div>
         )}

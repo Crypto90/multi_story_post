@@ -66,6 +66,7 @@ SETTINGS = {
     "checkup_day": 0,  # 0 = Monday
     "checkup_time": "10:00",
 }
+YOUR_TURN = "It is time: let Castwerk fill it in, check it, then press the button."
 ENDS = {  # what the log says at the end when there is no error
     "done": "The post is online", "uncertain": "Nobody knows whether the post is online", "failed": "The post did not go out",
     "missed": "The post was missed", "waiting": "The post waits for you",
@@ -326,8 +327,10 @@ class Publisher:
         """Whether a post or the user waits for what borrow() has taken."""
         return self._limits[method].waiting > 0 or account_id in self._wanted or self._due(account_id)
 
-    async def make_way(self, account_id: int, seconds: float = 20) -> None:
-        """The user wants to use this account now. Whoever has borrowed it gives it back, as for a post that is due."""
+    @asynccontextmanager
+    async def for_the_user(self, account_id: int, seconds: float = 20) -> AsyncIterator[None]:
+        """The user wants to use this account now. Whoever has borrowed it gives it back, as for a post that is due, and
+        nobody borrows it again before the end of the block."""
         self._wanted[account_id] += 1
         try:
             async with asyncio.timeout(seconds):
@@ -335,6 +338,8 @@ class Publisher:
                     await asyncio.sleep(0.1)
         except TimeoutError:
             pass
+        try:
+            yield
         finally:
             self._wanted[account_id] -= 1
             self._wanted += Counter()  # without the zeros
@@ -377,7 +382,7 @@ class Publisher:
         self._notify_soon(target_id, status, url, error)
 
     def _hand_over(self, target: dict) -> None:
-        self.db.update("targets", target["id"], status="waiting", error="", hint="It is time: let Castwerk fill it in, check it, then press the button.", shot="")
+        self.db.update("targets", target["id"], status="waiting", error="", hint=YOUR_TURN, shot="")
         self.log(target["id"], "It is time: waiting for you to finish this post")
         self._changed(target["id"])
         self._notify_soon(target["id"], "waiting", "", "")
@@ -471,6 +476,8 @@ class Publisher:
         self._changed(target_id)
         kind = driver.platform.type(target["post_type"])
         method = (kind.method if kind else "") or driver.platform.method
+        if method == "phone" or mode == "assist":
+            self._displace(target_id, account["id"], method)
         try:
             job = await self._job(target, account, post, driver, mode)
             async with self._limits[method]:
@@ -508,6 +515,21 @@ class Publisher:
                 self.log(target_id, warning, "warning")
             self._finish(target_id, "done", url=result.url, hint=" ".join(result.warnings))
             self._works(account["id"])
+
+    def _displace(self, target_id: int, account_id: int, method: str) -> None:
+        """What was filled in for another post gives way to this one. Whoever opens the window for that post would press the
+        button of the wrong one."""
+        for other in self.db.all(
+            "SELECT t.id, t.account_id, t.post_type, a.platform FROM targets t JOIN accounts a ON a.id=t.account_id"
+            " WHERE t.status='waiting' AND t.shot<>'' AND t.id<>?", target_id,
+        ):
+            driver = DRIVERS.get(other["platform"])
+            kind = driver.platform.type(other["post_type"]) if driver else None
+            if not kind or (kind.method or driver.platform.method) != method:
+                continue
+            if other["account_id"] == account_id or method == "phone" and self.phone.of(other["account_id"]).address == self.phone.of(account_id).address:
+                self.db.update("targets", other["id"], shot="", hint=YOUR_TURN)
+                self._changed(other["id"])
 
     def _resume(self, target_id: int, before: str) -> str:
         """What comes after a rehearsal. The stream may have started in the middle of it, then the post is due now."""

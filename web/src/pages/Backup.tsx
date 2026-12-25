@@ -19,7 +19,7 @@ type Overview = {
 }
 type Kept = { size: number; accounts: number; posts: number }
 type Manifest = { made_at: string; castwerk: string; media: boolean; size: number; accounts: number; posts: number }
-type Answer = { restarts: boolean; keeps_password: boolean; old?: boolean }
+type Answer = { restarts: boolean; keeps_password: boolean; old?: boolean; /** The connection broke off before it could say anything */ lost?: boolean }
 
 /** Set when Castwerk restarts with a backup or with the old state, for the sign-in that follows. */
 export const restored = shared<Answer | null>(null)
@@ -114,19 +114,24 @@ export function Backup() {
   )
 }
 
+const LOST: Answer = { restarts: true, keeps_password: false, lost: true }
+
 /** The restored installation knows a password, but not this visitor. Until then the present one may still answer for a moment.
- *  Without an answer to the decision nobody knows whether it arrived: after a minute with the present one it did not. */
+ *  When the answer to the decision got lost, nobody knows whether it arrived: after a minute with the present one it did not. */
 function Restart({ answer, onDone, onNothing }: { answer: Answer | null; onDone: () => void; onNothing?: () => void }) {
-  const sure = !!answer
+  const sure = !answer?.lost
   useEffect(() => {
     const begin = Date.now()
     const timer = setInterval(() => void get<State>('/state').then((state) => {
-      if (!state.setup && !state.signed_in) onDone()
-      else if (!sure && Date.now() - begin > 60_000) onNothing?.()
+      if (!state.setup && !state.signed_in) {
+        if (!sure) restored.set(LOST)
+        onDone()
+      } else if (!sure && Date.now() - begin > 60_000) onNothing?.()
     }, () => {}), 1500)
     return () => clearInterval(timer)
   }, [onDone, onNothing, sure])
-  if (!answer) return <p role="status">{t('The connection broke off. Looking whether Castwerk restarts with the backup …')}</p>
+  if (!answer) return null
+  if (answer.lost) return <p role="status">{t('The connection broke off. Looking whether Castwerk restarts with the backup …')}</p>
   return <p role="status">{answer.restarts ? t('Castwerk restarts with it now. This takes up to a minute, then you can sign in.') : t('Castwerk has ended itself. Start it again, then this page goes on by itself.')}</p>
 }
 
@@ -190,7 +195,7 @@ export function Restore({ fresh, kept, zone, onStep, onDone }: { fresh?: boolean
       setAnswer(done)
     } catch (problem) {
       if (stop.current?.signal.aborted) return go('confirm')
-      if (decided && !(problem as ApiError).status) return // it may have arrived, <Restart> finds out
+      if (decided && !(problem as ApiError).status) return setAnswer(LOST) // it may have arrived, <Restart> finds out
       setError((problem as Error).message)
       go('confirm')
     }

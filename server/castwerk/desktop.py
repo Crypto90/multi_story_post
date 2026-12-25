@@ -23,6 +23,7 @@ async def bridge(socket: WebSocket, browsers: Browsers, account_id: int, allowed
     offered = socket.headers.get("sec-websocket-protocol", "")
     await socket.accept(subprotocol="binary" if "binary" in offered else None)
     browsers.viewers[account_id] = browsers.viewers.get(account_id, 0) + 1
+    browsers.arrived(account_id)
 
     async def to_client() -> None:
         while data := await reader.read(65536):

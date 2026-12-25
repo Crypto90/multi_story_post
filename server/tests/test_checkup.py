@@ -439,21 +439,31 @@ async def test_the_user_comes_before_a_check(station):
     run = asyncio.create_task(station.finish())
     await station.until(lambda: seen)
     assert station.checkup.uses(account) and not station.checkup.uses(account + 1)
-    await station.publisher.make_way(account)
-    station.publisher.start_by_hand(target, "rehearse")
+    async with station.publisher.for_the_user(account):
+        station.publisher.start_by_hand(target, "rehearse")
     await run
     assert [text for _, text in seen[:2]] == [checkup.TEXT, "Hello"] and station.results(account) == {"post": "passed", "poll": "passed"}
 
 
 async def test_two_wishes_for_the_same_account(station):
-    account = station.account("web")
-    async with station.publisher.borrow(account, "browser"):
-        second = asyncio.create_task(station.publisher.make_way(account, 5))
-        await station.publisher.make_way(account, 0.05)  # this one gives up
-        assert station.publisher.needed(account, "browser")  # and the other one still wants it
-    assert not station.publisher.free(account, "browser")
+    account, publisher = station.account("web"), station.publisher
+    waiting, open_now = asyncio.Event(), asyncio.Event()
+
+    async def wish(seconds):
+        async with publisher.for_the_user(account, seconds):
+            waiting.set()
+            await open_now.wait()
+
+    async with publisher.borrow(account, "browser"):
+        second = asyncio.create_task(wish(5))
+        async with publisher.for_the_user(account, 0.05):  # this one gives up
+            pass
+        assert publisher.needed(account, "browser")  # and the other one still wants it
+    await waiting.wait()
+    assert not publisher.free(account, "browser")  # nobody borrows it again while the window opens
+    open_now.set()
     await second
-    assert station.publisher.free(account, "browser") and not station.publisher._wanted
+    assert publisher.free(account, "browser") and not publisher._wanted
 
 
 async def test_a_phone_that_several_accounts_share(station, monkeypatch):

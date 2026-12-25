@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -18,6 +19,7 @@ from pdfs import LOCKED, PLAIN
 from castwerk import app as app_module
 from castwerk import clock
 from castwerk.app import COOKIE, OPEN_PATHS, create_app
+from castwerk.browser import BrowserBusy, Session
 from castwerk.config import Config
 from castwerk.media import MediaRule
 from castwerk.platforms import DRIVERS
@@ -1440,8 +1442,32 @@ async def test_a_post_that_is_deleted_while_a_check_makes_way(client, monkeypatc
     account = await add_account(client)
     post = await ok(client.post("/api/posts", json=body(account, action="schedule", scheduled_at=at(hours=1))))
 
-    async def make_way(_account):
+    @asynccontextmanager
+    async def for_the_user(_account):
         await ok(client.delete(f"/api/posts/{post['id']}"))
+        yield
 
-    monkeypatch.setattr(client.publisher, "make_way", make_way)
+    monkeypatch.setattr(client.publisher, "for_the_user", for_the_user)
     await refused(client.post(f"/api/targets/{post['targets'][0]['id']}/assist"), 404, "")
+
+
+async def test_a_window_that_was_just_opened_is_not_taken_away(client, monkeypatch):
+    """The page needs a moment until it is connected. A check that starts in this moment would close the window."""
+    browsers, starts = client.app.state.browsers, []
+
+    async def start(account_id, urls, debug):
+        starts.append(account_id)
+        browsers.sessions[account_id] = Session(account_id, 1, Path("vnc"), 0, [])
+        return browsers.sessions[account_id]
+
+    monkeypatch.setattr(browsers, "_start", start)
+    account = await add_account(client, platform="web")
+    await ok(client.post(f"/api/accounts/{account}/window"))
+    assert starts == [account] and browsers.in_use(account)
+    with pytest.raises(BrowserBusy):
+        async with browsers.attached(account):
+            pass
+    browsers.arrived(account)  # somebody was there and has left again
+    assert not browsers.in_use(account)
+    browsers.sessions.clear()
+

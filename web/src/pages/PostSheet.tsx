@@ -82,7 +82,7 @@ function TargetRow({ post, target }: { post: Post; target: Target }) {
   }
   const visible = method === 'browser' ? !!account?.window : method === 'phone'
   const canHelp = method !== 'token'
-  const ready = visible && !!target.shot // it is filled in already, and not only its time has come
+  const ready = visible && !!target.shot && !target.error // it is filled in already, and not only its time has come
   const own = target.options.media as number[] | undefined
   // The limits of an account and a second try move a post to a later time than the planned one.
   const later = status === 'queued' && !target.error && target.due_at && Math.abs(Date.parse(target.due_at) - Date.parse(post.scheduled_at ?? target.due_at)) >= 60_000

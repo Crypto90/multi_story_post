@@ -1111,6 +1111,7 @@ async def test_the_answer_to_the_decision_gets_lost(parts, config, interface, en
         await settled(lambda: ended == [1])
         page.db.run("DELETE FROM sessions")  # as after the restart
         await expect(page.get_by_label("Password", exact=True)).to_be_visible()
+        await expect(page.get_by_text("The backup is in place. Sign in with the password it was made with, or")).to_be_visible()
 
 
 async def test_the_note_about_the_restore(config, interface):  # noqa: F811

@@ -1170,3 +1170,32 @@ async def test_a_key_that_is_not_valid_any_more_needs_a_new_one(station):
     _, hint = station.publisher.explain("x", account, NeedsLogin("this webhook does not exist any more"))
     assert hint == "Enter a new key in the settings of this account, then try again."
 
+
+@pytest.mark.parametrize("on_a_phone", [False, True])
+async def test_what_is_filled_in_gives_way_to_the_next(station, monkeypatch, on_a_phone):
+    """Two posts of one account wait. Whoever opens the window for the first must not press the button of the second."""
+    from types import SimpleNamespace
+
+    addresses = {}
+    monkeypatch.setattr(station.publisher, "phone", SimpleNamespace(of=lambda number: SimpleNamespace(address=addresses.get(number, "shared"))))
+    platform = "twitch" if on_a_phone else "web"
+    accounts = [station.account(platform) for _ in range(3)]
+    addresses[accounts[2]] = "another phone"
+    kind = "story" if on_a_phone else "post"
+    monkeypatch.setitem(DRIVERS, platform, Driver(DRIVERS["twitch"].platform if on_a_phone else Platform(
+        key="web", name="Web", color="#000", method="browser", risk="low", risk_note="", types=(PostType("post", "Post", MediaRule()),),
+    ), station.publish))
+    first, second, third = (station.post(account, status="waiting", post_type=kind) for account in accounts)
+    again = station.post(accounts[0], status="waiting", post_type=kind)
+    station.db.run("UPDATE targets SET shot='x.jpg', hint='Everything is filled in'")
+
+    async def stop(_job):
+        raise StopBeforeSending
+
+    station.behave = stop
+    station.publisher.start_by_hand(again, "assist")
+    await station.idle()
+    shots = {number: station.target(number)["shot"] for number in (first, second, third)}
+    assert shots == {first: "", second: "" if on_a_phone else "x.jpg", third: "x.jpg"}
+    assert "let Castwerk fill it in" in station.target(first)["hint"] and station.target(again)["status"] == "waiting"
+

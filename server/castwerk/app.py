@@ -698,9 +698,9 @@ def create_app(config: Config | None = None) -> FastAPI:
         platform = driver_of(account).platform
         if not platform.login_url:
             raise HTTPException(409, "this platform needs no browser")
-        await publisher.make_way(account_id)
         try:
-            await browsers.open_for_human(account_id, platform.login_url)
+            async with publisher.for_the_user(account_id):
+                await browsers.open_for_human(account_id, platform.login_url)
         except BrowserBusy as error:
             raise HTTPException(409, str(error)) from error
         except BrowserError as error:
@@ -1096,7 +1096,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     async def put_away(account_id: int) -> None:
         """The page that was filled in for the user is not needed any more, unless somebody looks at it or it holds another post."""
-        if db.one("SELECT id FROM targets WHERE account_id=? AND status='waiting' AND shot<>''", account_id):
+        if db.one("SELECT id FROM targets WHERE account_id=? AND status='waiting' AND shot<>'' AND error=''", account_id):
             return
         if not browsers.lock(account_id).locked() and not browsers.in_use(account_id):
             await browsers.stop(account_id)
@@ -1143,12 +1143,12 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.post("/api/targets/{target_id}/{mode}")
     async def start_target(target_id: int, mode: Literal["rehearse", "assist"]):
         allowed = ("waiting", "failed", "missed", "uncertain", "queued") if mode == "assist" else ()
-        await publisher.make_way(idle_target(target_id, *allowed)["account_id"])
-        idle_target(target_id, *allowed)  # it may have been skipped or deleted meanwhile
-        try:
-            publisher.start_by_hand(target_id, mode)
-        except RuntimeError as error:
-            raise HTTPException(409, str(error)) from error
+        async with publisher.for_the_user(idle_target(target_id, *allowed)["account_id"]):
+            idle_target(target_id, *allowed)  # it may have been skipped or deleted meanwhile
+            try:
+                publisher.start_by_hand(target_id, mode)
+            except RuntimeError as error:
+                raise HTTPException(409, str(error)) from error
         return need("targets", target_id)
 
     @app.get("/api/shots/{name}")

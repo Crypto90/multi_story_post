@@ -50,6 +50,9 @@ def _free_port() -> int:
         return probe.getsockname()[1]
 
 
+ARRIVAL = 15  # seconds until the page of the user is connected to a window that it has opened
+
+
 @dataclass
 class Session:
     """One running Chromium with its own screen."""
@@ -60,6 +63,7 @@ class Session:
     port: int  # 0 = no debugging port, a human is using it
     processes: list[asyncio.subprocess.Process]
     touched: float = field(default_factory=time.monotonic)
+    expected: float = 0  # until then somebody who has just opened the window will appear in front of it
 
     @property
     def alive(self) -> bool:
@@ -232,17 +236,25 @@ class Browsers:
         session = self.sessions.get(account_id)
         if session and session.alive:
             session.touched = time.monotonic()
+            session.expected = session.touched + ARRIVAL
             return session
         if self.lock(account_id).locked():
             raise BrowserBusy("this account is publishing right now, try again in a moment")
         async with self.lock(account_id):
             await self.stop(account_id)
-            return await self._start(account_id, [url], debug=False)
+            session = await self._start(account_id, [url], debug=False)
+            session.expected = time.monotonic() + ARRIVAL
+            return session
 
     def in_use(self, account_id: int) -> bool:
-        """True while a human has the window of this account open in front of them."""
+        """True while a human has the window of this account open in front of them, or has opened it a moment ago."""
         session = self.sessions.get(account_id)
-        return bool(session and session.alive and self.viewers.get(account_id))
+        return bool(session and session.alive and (self.viewers.get(account_id) or time.monotonic() < session.expected))
+
+    def arrived(self, account_id: int) -> None:
+        """From now on it counts whether somebody is there."""
+        if session := self.sessions.get(account_id):
+            session.expected = 0
 
     async def stop(self, account_id: int) -> None:
         session = self.sessions.pop(account_id, None)
