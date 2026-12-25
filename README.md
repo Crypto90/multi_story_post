@@ -15,13 +15,13 @@ in one container, posts to 16 platforms by itself, and costs nothing: no subscri
 * **One file fits everywhere.** Castwerk crops, adds borders, converts and shrinks per platform, also photos (HEIC) and HDR videos of an iPhone. It removes GPS position and phone model.
 * **You sign in yourself,** in a real browser window inside the web interface, with your second factor. Castwerk never sees your password.
 * **Never twice.** If it is unclear whether a post went out, Castwerk asks you and does not try again by itself.
-* **Check-up.** One button rehearses every post type of every account without publishing anything, also once a week by itself.
+* **Check-up.** One button tries out all your accounts without publishing anything, also once a week by itself.
 * **An API for your scripts,** with keys you can revoke: [docs/API.md](docs/API.md).
 * **Works on the phone,** in light and dark, in English and German.
 
-| Write once, see every version | All accounts in one place | On the phone |
-|---|---|---|
-| ![Writing a post](docs/images/composer.png) | ![Accounts in dark mode](docs/images/accounts-dark.png) | ![The planner on a phone](docs/images/phone.png) |
+| Write once, see every version | Make this week's stream plan | Accounts and check-up | On the phone |
+|---|---|---|---|
+| ![Writing a post](docs/images/composer.png) | ![The picture editor with a stream plan](docs/images/editor.png) | ![Accounts in dark mode](docs/images/accounts-dark.png) | ![The planner on a phone](docs/images/phone.png) |
 
 ## What it can post
 
@@ -106,7 +106,7 @@ Next week's plan takes a minute: open last week's picture under **Media**, press
 
 ### Check-up
 
-Websites change. The check-up shows it before your next post does. Under **Accounts**, press **Check everything**: Castwerk fills in every post type of your
+Websites change. The check-up shows it before your next post does. Under **Accounts**, press **Check everything**: Castwerk fills in the post types of your
 connected accounts with a small sample and stops before the last click. Click on a result to see the reason and a picture of the page.
 Choose **Every week**, and it runs by itself and sends you a message when something is wrong.
 
@@ -130,7 +130,7 @@ With both, a start in OBS counts once Twitch shows it too, so a test in OBS stay
 
 * Nothing goes out twice for one evening: a stream that breaks off and comes back is the same one, and so is any start within the next four hours. Both times can be changed.
 * Nothing goes out for a stream that is over: a short test, a computer that was off, or an account whose limit is reached ends with a note and not with a late post.
-* **Post now** in the planner sends the waiting posts by hand.
+* **Send now** in the planner sends the waiting posts by hand.
 
 ### Stories through a phone
 
