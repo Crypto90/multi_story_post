@@ -114,12 +114,13 @@ class PostType:
     note: str = ""
     alt_text: str = "image"  # which files take a description: "image", "all" or "" for none
     max_alt: int = 1000  # the longest description, a longer one is cut. 0: never
+    leaves: str = ""  # what a rehearsal leaves behind on the platform, see checkup.py
 
     def public(self, method: str, mode: str) -> dict:
         return {
             "key": self.key, "label": self.label, "rule": self.rule.public(), "max_text": self.max_text,
             "needs_text": self.needs_text, "needs_link": self.needs_link, "alt_text": self.alt_text, "options": [o.public() for o in self.options],
-            "method": self.method or method, "default_mode": self.default_mode or mode, "note": self.note,
+            "method": self.method or method, "default_mode": self.default_mode or mode, "note": self.note, "leaves": self.leaves,
         }
 
 

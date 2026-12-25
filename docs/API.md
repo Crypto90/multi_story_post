@@ -66,13 +66,30 @@ See how it went:
 curl -H "Authorization: Bearer $CASTWERK_KEY" http://localhost:8420/api/posts/42
 ```
 
+## When your stream starts
+
+A post with `"action": "live"` waits until your stream starts. Castwerk notices that through Twitch or OBS, or your own program says it:
+
+```bash
+curl http://localhost:8420/api/live -H "Authorization: Bearer $CASTWERK_KEY" -H "Content-Type: application/json" \
+  -d '{"state": "started", "title": "Winter special", "game": "Celeste", "link": "https://www.twitch.tv/your_channel"}'
+```
+
+`state` is `started` or `stopped`. `at` is optional: when that happened, in seconds since 1970, if your message may arrive late.
+The answer `{"new": false}` means that this start belongs to a stream that Castwerk knows already. While Twitch is connected, a start
+only counts once Twitch shows it too, unless you switch that off in the settings.
+
+`{title}`, `{game}`, `{channel}` and `{link}` in the text, the title, the link and the options are filled in then. What nobody knows
+stays empty, and a long title is cut where the text would not fit otherwise.
+
 ## Fields of a post
 
 | Field | Meaning |
 |---|---|
 | `targets` | One entry per account and post type. `GET /api/accounts` and `GET /api/platforms` list what exists. |
 | `targets[].options` | Options of the post type, for example `subreddit` for Reddit; `python examples/post.py --list` shows them. Also `text`, `title`, `link` and `media` to use something else for this account (`"media": []` = no files here), `fit` (`auto`, `blur`, `crop`, `none`), `alt` (`{"12": "A cat"}`) and `mode` (`auto`, `assist`). A poll has its `answers` here (`["Yes", "No"]`), and `text` is the question. |
-| `action` | `now`, `schedule` (needs `scheduled_at`), `queue` (next free posting time) or `draft` (default) |
+| `action` | `now`, `schedule` (needs `scheduled_at`), `queue` (next free posting time), `live` (when your stream starts) or `draft` (default) |
+| `on_live` | For `live`: `always` (default) or `once`, only the next stream |
 | `scheduled_at` | `2027-01-15T18:00` is your local time as set in Castwerk. `2027-01-15T17:00Z` is UTC. |
 | `repeat`, `repeat_until` | `daily`, `weekdays`, `weekly`, `biweekly`, `monthly` |
 | `text`, `title`, `link`, `media` | Shared by all targets. `media` holds the ids of uploaded files. |
@@ -84,7 +101,7 @@ answer and sends the request again with the same key, it gets the first post bac
 ## Status
 
 Each entry in `targets` has its own `status`, and `state` of the post sums them up, worst first. A post whose targets
-are all still `queued` is `scheduled`. While a target waits for a pause or a limit of its account, `hint` says so.
+are all still `queued` is `scheduled`, and one that waits for your stream is `live`, with targets that are `draft`. While a target waits for a pause or a limit of its account, `hint` says so.
 
 | Status | Meaning |
 |---|---|
@@ -105,9 +122,10 @@ that for one post, the account settings change it for good. Read the risk note o
 | `GET /api/platforms`, `/api/brands`, `/api/accounts` | what you can post, and where |
 | `GET /api/media?limit=…&before=…`, `?ids=1,2`, `POST /api/media?name=…`, `DELETE /api/media/{id}` | files, the newest first, up to 500 at a time. `before` is the last `id` you have. |
 | `POST /api/check` | same body as a post: lists problems without saving anything |
+| `POST /api/live` | your stream has started or stopped, see above. The key inside the script for OBS can do this and nothing else. |
 | `GET /api/posts?start=…&end=…&status=…`, `POST /api/posts` | list, create. `status` is one `state`, times are written like `scheduled_at`. The list holds every post that is not over yet and the last 500 that are, or the newest ones up to a `limit` of your choice. |
 | `GET`, `PUT`, `DELETE /api/posts/{id}` | one post. With `"base"`, the `updated_at` you know, `PUT` answers `409` instead of replacing a newer version. |
-| `POST /api/posts/{id}/move`, `/duplicate` | new time (`{"scheduled_at": …}`), copy as a draft |
+| `POST /api/posts/{id}/move`, `/duplicate` | new time (`{"scheduled_at": …}`, not for a post that waits for your stream), copy as a draft |
 | `GET /api/targets/{id}/log` | what happened, step by step |
 | `POST /api/targets/{id}/retry`, `/cancel`, `/rehearse`, `/assist` | same as the buttons |
 | `POST /api/targets/{id}/confirm` | `{"posted": true, "url": "…"}` after you looked yourself |

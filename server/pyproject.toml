@@ -32,7 +32,7 @@ build-backend = "setuptools.build_meta"
 include = ["castwerk*"]
 
 [tool.setuptools.package-data]
-castwerk = ["platforms/selectors/*.json"]
+castwerk = ["platforms/selectors/*.json", "languages/*.json", "*.lua"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

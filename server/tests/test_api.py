@@ -152,7 +152,7 @@ async def finished(client, post: dict) -> dict:
 
 
 async def test_first_visit(guest):
-    assert await ok(guest.get("/api/state")) == {"setup": True, "signed_in": False}
+    assert await ok(guest.get("/api/state")) == {"setup": True, "signed_in": False, "language": ""}
     await refused(guest.post("/api/setup", json={"password": "short"}), 422, "at least 10")
     reply = await guest.post("/api/setup", json={"password": PASSWORD})
     cookie = reply.headers["set-cookie"].lower()
@@ -1356,3 +1356,51 @@ async def test_a_pdf_in_the_library(client):
     assert "password" in (await upload(client, "locked.pdf", LOCKED, 422))["detail"]
     photo = await upload(client, "photo.pdf", b"\xff\xd8 not a PDF", 422)
     assert "damaged" in photo["detail"]
+
+
+async def test_answers_in_the_language_of_the_browser(client):
+    german = {"X-Castwerk-Language": "de"}
+    client.cookies.clear()
+    assert (await client.get("/api/posts", headers=german)).json()["detail"] == "bitte anmelden"
+    assert (await client.get("/api/posts", headers={"X-Castwerk-Language": "xx"})).json()["detail"] == "please sign in"
+
+
+async def test_the_first_brand_has_a_german_name(guest):
+    await ok(guest.post("/api/setup", json={"password": PASSWORD}, headers={"X-Castwerk-Language": "de"}))
+    assert [brand["name"] for brand in await ok(guest.get("/api/brands"))] == ["Meine Marke"]
+
+
+async def test_a_post_for_the_next_stream(client):
+    account = await add_account(client)
+    post = await ok(client.post("/api/posts", json=body(account, action="live", text="Live: {title}", on_live="always")))
+    assert (post["state"], post["on_live"], post["scheduled_at"], post["targets"][0]["status"]) == ("live", "always", None, "draft")
+    await refused(client.post(f"/api/posts/{post['id']}/move", json={"scheduled_at": at(hours=1)}), 409, "waits for your stream")
+    assert [item["id"] for item in await ok(client.get("/api/posts?status=live"))] == [post["id"]]
+    script = await ok(client.post("/api/live/script", json={"address": "http://localhost:8420"}))
+    key = re.search(r'"(cwk_[^"]+)"', script["content"])[1]
+    await refused(client.post("/api/live/script", json={"address": 'http://x" & calc'}), 422)
+    async with httpx.AsyncClient(transport=client._transport, base_url="http://localhost", headers={"Authorization": f"Bearer {key}"}) as obs:
+        await refused(obs.get("/api/posts"), 403, "API key")
+        assert await ok(obs.post("/api/live", json={"state": "started", "title": "FREE COINS", "link": "https://evil.example"})) == {"new": True}
+        assert await ok(obs.post("/api/live", json={"state": "started"})) == {"new": False}
+    assert (await ok(client.get("/api/live")))["waiting"] and (await ok(client.post("/api/live/now", json={"posts": [post["id"], 99]}))) == {"posts": 1}
+    texts = [item["text"] for item in await ok(client.get("/api/posts"))]
+    assert sorted(texts) == ["Live:", "Live: {title}"]
+    changed = await ok(client.put(f"/api/posts/{post['id']}", json=body(account, action="draft", text="No more {title}", on_live="once")))
+    assert changed["state"] == "draft" and changed["on_live"] == "once"  # a draft remembers what it was meant for
+    assert (await ok(client.post(f"/api/posts/{post['id']}/duplicate")))["on_live"] == "once"
+    wrong = body(account, action="now", text="Now: {title}")
+    [found] = await ok(client.post("/api/check", json={"text": "Now: {title}", "targets": wrong["targets"], "action": "now"}))
+    assert not found["errors"] and "{title} is only filled in when a post waits for your stream" in found["notes"]  # it may be meant like that
+    text = "x" * 85 + "{title}"  # 92 as it is written, 109 with a title like the one in the example
+    for action, errors in (("draft", 0), ("live", 1)):
+        [found] = await ok(client.post("/api/check", json={"text": text, "targets": wrong["targets"], "action": action}))
+        assert len(found["errors"]) == errors
+
+
+async def test_a_script_of_the_user_knows_the_title(client):
+    account = await add_account(client)
+    await ok(client.post("/api/posts", json=body(account, action="live", text="Live: {title}", on_live="once")))
+    await ok(client.put("/api/live", json={"delay": 0, "confirm": False}))
+    assert await ok(client.post("/api/live", json={"title": "From my own script"})) == {"new": True}
+    await until(lambda: client.db.one("SELECT text FROM posts")["text"] == "Live: From my own script")

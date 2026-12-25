@@ -141,8 +141,13 @@ SCHEMA = [
         UNIQUE(account_id, post_type));
     -- '', or a post that waits until the stream starts: 'once' or 'always', see live.py
     ALTER TABLE posts ADD COLUMN on_live TEXT NOT NULL DEFAULT '';
+    -- When such a post went out for the last time, and until when a copy of it may still go out
+    ALTER TABLE posts ADD COLUMN live_at TEXT NOT NULL DEFAULT '';
+    ALTER TABLE posts ADD COLUMN valid_until TEXT NOT NULL DEFAULT '';
     -- What the picture was made from, so that it can be opened and changed again
     ALTER TABLE media ADD COLUMN design TEXT NOT NULL DEFAULT '';
+    -- 'live': this key can only say that the stream has started. Anybody who opens the script in OBS can read it.
+    ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT '';
     """,
 ]
 

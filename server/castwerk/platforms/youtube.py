@@ -78,6 +78,7 @@ STOPS: tuple[tuple[re.Pattern, type[DriverError], str], ...] = tuple(
     )
 )
 
+DRAFT = "a private draft in YouTube Studio"  # the upload is real, also in a rehearsal
 TITLE = Option("title", "Title", max_length=100, help="Without a title the first line of the text is used.")
 VIDEO_OPTIONS = (
     TITLE,
@@ -160,6 +161,7 @@ PLATFORM = Platform(
             options=VIDEO_OPTIONS,
             note="The text becomes the description. Videos over 15 minutes need a channel with a confirmed phone number.",
             alt_text="",
+            leaves=DRAFT,
         ),
         PostType(
             key="short",
@@ -172,6 +174,7 @@ PLATFORM = Platform(
             options=VIDEO_OPTIONS,
             note="Upright or square, up to 3 minutes. A picture becomes a clip of 8 seconds.",
             alt_text="",
+            leaves=DRAFT,
         ),
         PostType(
             key="community",

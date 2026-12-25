@@ -34,6 +34,8 @@ from .db import Database
 from .events import Bus
 from .keys import ApiKeys, bearer
 from .keys import allowed as key_allowed
+from .language import CODES, HEADER, tr
+from .language import current as current_language
 from .media import IMAGE_TYPES, MB, MIMES, PHOTO_TYPES, MediaError, Pipeline, photo_to_jpeg, probe, thumbnail, upright
 from .phone import ADDRESS, Phone, PhoneError
 from .platforms import DRIVERS
@@ -43,7 +45,8 @@ from .vault import Sessions, Vault, check_password, hash_password
 
 LOG = logging.getLogger("castwerk")
 COOKIE = "castwerk_session"
-OPEN_PATHS = {"/api/state", "/api/setup", "/api/login", "/api/health"}
+# Restoring looks after itself: on a fresh installation nobody can be signed in, see backup.py.
+OPEN_PATHS = {"/api/state", "/api/setup", "/api/login", "/api/health", "/api/restore"}
 COLOR = r"^#[0-9a-fA-F]{6}$"
 
 
@@ -156,7 +159,8 @@ class PostBody(BaseModel):
     link: Link = ""
     media: list[int] = Field(default=[], max_length=50)
     targets: list[TargetBody] = Field(default=[], max_length=100)
-    action: Literal["draft", "schedule", "queue", "now"] = "draft"
+    action: Literal["draft", "schedule", "queue", "now", "live"] = "draft"
+    on_live: Literal["", "once", "always"] = ""  # for “live”: only the next stream, or every one. A draft keeps the choice
     scheduled_at: Word | None = None
     timezone: Word | None = None
     repeat: Literal["", "daily", "weekdays", "weekly", "biweekly", "monthly"] = ""
@@ -170,6 +174,7 @@ class CheckBody(BaseModel):
     link: str = Field(default="", max_length=5000)
     media: list[int] = Field(default=[], max_length=500)
     targets: list[CheckTarget] = Field(default=[], max_length=100)
+    action: Literal["draft", "schedule", "queue", "now", "live"] = "draft"  # what the user is about to do with it
 
 
 class KeyBody(BaseModel):
@@ -202,6 +207,7 @@ class SettingsBody(BaseModel):
     notify_on: Literal["problems", "all", "never"] | None = None
     cache_gb: int | None = Field(default=None, ge=1, le=1000)
     pause: bool | None = None
+    language: Literal["", *CODES] | None = None  # empty: that of the browser
     checkup: Literal["never", "weekly"] | None = None
     checkup_day: int | None = Field(default=None, ge=0, le=6)
     checkup_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -268,7 +274,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     phone = Phone(config, db)
     drawing = asyncio.Semaphore(2)  # thumbnails at the same time
     publisher = Publisher(config, db, bus, vault, browsers, pipeline, phone)
-    checks = checkup.Checkup(config, db, bus, vault, browsers, pipeline, phone, publisher)
+    checks = checkup.Checkup(publisher)
     watcher = live.Watcher(db, bus, vault, publisher)
 
     if config.password:
@@ -326,29 +332,36 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def invalid(_request: Request, error: RequestValidationError):
         # The standard answer repeats the input, which may be a password or a number that JSON cannot hold.
         problems = [f"{'.'.join(str(part) for part in problem['loc'][1:])}: {problem['msg'].removeprefix('Value error, ')}" for problem in error.errors()]
-        return JSONResponse({"detail": "\n".join(problems[:5])}, 422)
+        return JSONResponse({"detail": tr("\n".join(problems[:5]))}, 422)
 
     @app.exception_handler(OverflowError)
     async def too_big(_request: Request, _error: OverflowError):
-        return JSONResponse({"detail": "a number is out of range"}, 422)
+        return JSONResponse({"detail": tr("a number is out of range")}, 422)
+
+    @app.exception_handler(HTTPException)
+    async def refused(_request: Request, error: HTTPException):
+        return JSONResponse({"detail": tr(error.detail) if isinstance(error.detail, str) else error.detail}, error.status_code, headers=error.headers)
 
     app.add_middleware(BodyLimit)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.scope["path"]  # the one the router uses, unlike a URL that is put together from headers
+        wanted = request.headers.get(HEADER, "")
+        current_language.set(wanted if wanted in CODES else "en")
         if path.startswith("/api/"):
             key = bearer(request.headers.get("authorization"))
             if key is not None:  # a script: browsers never add this header by themselves
-                if not keys.valid(key):
-                    return JSONResponse({"detail": "this API key is not valid"}, 401)
-                if path not in OPEN_PATHS and not key_allowed(request.method, path):
-                    return JSONResponse({"detail": "an API key cannot do this, use the web interface"}, 403)
+                if (scope := keys.scope(key)) is None:
+                    return JSONResponse({"detail": tr("this API key is not valid")}, 401)
+                if path not in OPEN_PATHS and not key_allowed(request.method, path, scope):
+                    return JSONResponse({"detail": tr("an API key cannot do this, use the web interface")}, 403)
+                request.state.scope = scope
             elif request.method not in ("GET", "HEAD") and request.headers.get("x-castwerk") != "1":
                 # A foreign website cannot send this header, so it cannot act in the user's name.
                 return JSONResponse({"detail": "missing X-Castwerk header"}, 403)
             elif path not in OPEN_PATHS and not sessions.valid(request.cookies.get(COOKIE)):
-                return JSONResponse({"detail": "please sign in"}, 401)
+                return JSONResponse({"detail": tr("please sign in")}, 401)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -389,7 +402,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/api/state")
     def state(request: Request):
         signed_in = sessions.valid(request.cookies.get(COOKIE))
-        answer: dict[str, Any] = {"setup": db.setting("password") is None, "signed_in": signed_in}
+        answer: dict[str, Any] = {"setup": db.setting("password") is None, "signed_in": signed_in, "language": db.setting("language", SETTINGS["language"])}
         if signed_in:
             answer |= {
                 "version": __version__, "browser": browsers.available(), "sandbox": browsers.sandboxed,
@@ -410,6 +423,8 @@ def create_app(config: Config | None = None) -> FastAPI:
                 raise HTTPException(409, "a password is already set")
             db.set_setting("password", hash_password(body.password))
         first_zone(body.timezone)
+        db.set_setting("seen_language", current_language.get())
+        db.run("UPDATE brands SET name=? WHERE name='My brand'", tr("My brand"))
         set_cookie(response)
         return {"ok": True}
 
@@ -423,6 +438,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             raise HTTPException(401, "wrong password")
         sessions.succeeded(who)
         first_zone(body.timezone)
+        db.set_setting("seen_language", current_language.get())  # for messages, as long as nobody has chosen one
         set_cookie(response)
         return {"ok": True}
 
@@ -467,7 +483,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     @app.get("/api/platforms")
     def platforms():
-        return [driver.platform.public() for driver in DRIVERS.values()]
+        return [_translated(driver.platform.public()) for driver in DRIVERS.values()]
 
     @app.get("/api/settings")
     def get_settings():
@@ -572,6 +588,8 @@ def create_app(config: Config | None = None) -> FastAPI:
         session = browsers.sessions.get(account["id"])
         shown["window"] = bool(session and session.alive)
         shown["busy"] = account["id"] in publisher._busy_accounts
+        shown["checking"] = bool(checks.current) and checks.current.account_id == account["id"]
+        shown["status_note"] = tr(account["status_note"])
         return shown
 
     def driver_of(account: dict):
@@ -650,7 +668,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def delete_account(account_id: int):
         need("accounts", account_id)
         if account_id in publisher._busy_accounts:
-            raise HTTPException(409, "this account is publishing right now")
+            raise HTTPException(409, "this account is in use right now")
         db.run("DELETE FROM accounts WHERE id=?", account_id)
         await browsers.forget(account_id)
         bus.send("accounts")
@@ -687,7 +705,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def close_window(account_id: int):
         account = need("accounts", account_id)
         if browsers.lock(account_id).locked():
-            raise HTTPException(409, "this account is publishing right now")
+            raise HTTPException(409, "this account is in use right now")
         await browsers.stop(account_id)  # closing also makes Chromium write its cookies to disk
         return await verify(account)
 
@@ -813,12 +831,33 @@ def create_app(config: Config | None = None) -> FastAPI:
                 raise HTTPException(422, str(error)) from error
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
+    @app.put("/api/media/{media_id}/design")
+    def put_design(media_id: int, design: dict[str, Any]):
+        """What the picture editor made this picture from. Castwerk only keeps it, the editor in the browser reads it."""
+        item = need("media", media_id)
+        version = design.get("version")
+        if type(version) is not int or version < 1:
+            raise HTTPException(422, "this is not a design of the picture editor")
+        try:
+            text = json.dumps(design, ensure_ascii=False, allow_nan=False)
+            size = len(text.encode())
+        except (ValueError, RecursionError) as error:  # NaN or half an emoji would break every later answer
+            raise HTTPException(422, "this design holds characters that cannot be saved") from error
+        if size > 20_000:
+            raise HTTPException(413, "this design is too large, use shorter texts")
+        if item["kind"] != "image":
+            raise HTTPException(409, "only a picture can have a design")
+        db.update("media", media_id, design=text)
+        bus.send("media")
+        return show_media(need("media", media_id))
+
     @app.delete("/api/media/{media_id}")
     def delete_media(media_id: int):
         item = need("media", media_id)
         for post in db.all(
             "SELECT DISTINCT p.id, p.media FROM posts p JOIN targets t ON t.post_id=p.id WHERE t.status IN ('queued','running','waiting')"
             " OR p.status='scheduled' AND p.repeat<>'' AND p.repeated=0"  # this one was skipped, but the series goes on
+            " OR p.status='live'"
         ):
             overrides = db.all("SELECT options FROM targets WHERE post_id=?", post["id"])
             if media_id in post["media"] or any(media_id in (row["options"].get("media") or []) for row in overrides):
@@ -838,7 +877,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         marks = ",".join("?" * len(posts))
         grouped: dict[int, list[dict]] = {post["id"]: [] for post in posts}
         for target in db.all(f"SELECT * FROM targets WHERE post_id IN ({marks}) ORDER BY id", *grouped):
-            grouped[target["post_id"]].append(target)
+            grouped[target["post_id"]].append({**target, "error": tr(target["error"]), "hint": tr(target["hint"])})
         for post in posts:
             post["targets"] = grouped[post["id"]]
             post["state"] = _post_state(post["status"], [target["status"] for target in post["targets"]])
@@ -876,14 +915,25 @@ def create_app(config: Config | None = None) -> FastAPI:
     def get_post(post_id: int):
         return show_post(post_id)
 
+    def checked(body: PostBody | CheckBody, target: TargetBody, account: dict) -> dict:
+        post, options = body.model_dump(), target.options
+        if body.action == "live":  # checked with an example, a real title that is longer is cut
+            post, options = live.filled(post, options, live.SAMPLE)
+        found = check_target(db, post, account, target.post_type, options)
+        if body.action in ("schedule", "queue", "now"):
+            driver = DRIVERS.get(account["platform"])
+            kind = driver.platform.type(target.post_type) if driver else None
+            found["notes"] += live.left_open(post, options, bool(kind) and (kind.needs_title or any(option.key == "title" for option in kind.options)))
+        return found
+
     @app.post("/api/check")
     def check_post(body: CheckBody):
         """Live check for the editor."""
         results = []
         for target in body.targets:
             account = need("accounts", target.account_id)
-            found = check_target(db, body.model_dump(), account, target.post_type, target.options)
-            results.append({"account_id": target.account_id, "post_type": target.post_type, **found})
+            found = checked(body, target, account)
+            results.append({"account_id": target.account_id, "post_type": target.post_type, **{key: list(map(tr, texts)) for key, texts in found.items()}})
         return results
 
     def plan(body: PostBody, post_id: int | None, request_key: str | None = None) -> dict:
@@ -916,8 +966,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             problems = []
             for target in body.targets:
                 account = need("accounts", target.account_id)
-                found = check_target(db, body.model_dump(), account, target.post_type, target.options)["errors"]
-                problems += [f"{account['label']}: {problem}" for problem in found]
+                problems += [f"{account['label']}: {problem}" for problem in checked(body, target, account)["errors"]]
             if problems:
                 raise HTTPException(422, "\n".join(problems))
         seen = set()
@@ -928,8 +977,10 @@ def create_app(config: Config | None = None) -> FastAPI:
             seen.add((target.account_id, target.post_type))
         values = {
             "brand_id": body.brand_id, "title": body.title.strip(), "text": body.text, "link": body.link, "media": body.media,
-            "status": "draft" if body.action == "draft" else "scheduled", "scheduled_at": clock.iso(due) if due else None,
-            "timezone": tz, "repeat": body.repeat, **_rhythm(due, tz, body.repeat, None),
+            "status": body.action if body.action in ("draft", "live") else "scheduled", "scheduled_at": clock.iso(due) if due else None,
+            "on_live": body.on_live or "always" if body.action == "live" else body.on_live if body.action == "draft" else "", "timezone": tz,
+            "valid_until": "",
+            "repeat": "" if body.action == "live" else body.repeat, **_rhythm(due, tz, body.repeat, None),
             "repeat_until": clock.iso(_time(body.repeat_until, tz)) if body.repeat_until else None,
             "repeated": 0, "updated_at": clock.iso(now),
         }
@@ -951,7 +1002,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             for target in body.targets:
                 db.insert(
                     "targets", post_id=post_id, account_id=target.account_id, post_type=target.post_type, options=target.options,
-                    status="draft" if body.action == "draft" else "queued", due_at=clock.iso(due) if due and body.action != "draft" else None,
+                    status="draft" if body.action in ("draft", "live") else "queued", due_at=clock.iso(due) if due and body.action != "draft" else None,
                 )
         bus.send("posts")
         publisher.wake()
@@ -974,6 +1025,8 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def move_post(post_id: int, body: MoveBody):
         """Drag and drop in the calendar."""
         post = need("posts", post_id)
+        if post["status"] == "live":
+            raise HTTPException(409, "this post waits for your stream, edit it to give it a time instead")
         due = _time(body.scheduled_at, post["timezone"])
         if due < clock.now() - timedelta(minutes=2):
             raise HTTPException(422, "this time is in the past")
@@ -982,7 +1035,7 @@ def create_app(config: Config | None = None) -> FastAPI:
             if any(target["status"] not in ("draft", "queued", "missed", "failed", "cancelled") for target in targets):
                 raise HTTPException(409, "this post is already on its way")
             db.update(
-                "posts", post_id, scheduled_at=clock.iso(due), updated_at=_changed(post), **_rhythm(due, post["timezone"], post["repeat"], post),
+                "posts", post_id, scheduled_at=clock.iso(due), valid_until="", updated_at=_changed(post), **_rhythm(due, post["timezone"], post["repeat"], post),
             )
             for target in targets:
                 if target["status"] in ("queued", "missed", "failed"):
@@ -998,7 +1051,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         with db.transaction():
             copy = db.insert(
                 "posts", brand_id=post["brand_id"], title=post["title"], text=post["text"], link=post["link"], media=post["media"],
-                timezone=post["timezone"], created_at=stamp, updated_at=stamp,
+                timezone=post["timezone"], on_live=post["on_live"], created_at=stamp, updated_at=stamp,
             )
             for target in db.all("SELECT * FROM targets WHERE post_id=? ORDER BY id", post_id):
                 db.insert("targets", post_id=copy, account_id=target["account_id"], post_type=target["post_type"], options=target["options"])
@@ -1035,13 +1088,13 @@ def create_app(config: Config | None = None) -> FastAPI:
     @app.get("/api/targets/{target_id}/log")
     def target_log(target_id: int):
         need("targets", target_id)
-        return db.all("SELECT * FROM log WHERE target_id=? ORDER BY id", target_id)
+        return [{**line, "message": tr(line["message"])} for line in db.all("SELECT * FROM log WHERE target_id=? ORDER BY id", target_id)]
 
     @app.post("/api/targets/{target_id}/retry")
     async def retry_target(target_id: int):
         target = idle_target(target_id, "failed", "missed", "uncertain", "cancelled", "queued", "waiting")
         db.update("targets", target_id, status="queued", due_at=clock.iso(clock.now()), attempts=0, committed_at=None, error="", hint="", finished_at=None)
-        db.run("UPDATE posts SET status='scheduled', scheduled_at=COALESCE(scheduled_at, ?) WHERE id=?", clock.iso(clock.now()), target["post_id"])
+        db.run("UPDATE posts SET status='scheduled', valid_until='', scheduled_at=COALESCE(scheduled_at, ?) WHERE id=?", clock.iso(clock.now()), target["post_id"])
         publisher.log(target_id, "Started again by hand")
         bus.send("posts")
         publisher.wake()
@@ -1111,7 +1164,7 @@ def create_app(config: Config | None = None) -> FastAPI:
 
     app.include_router(checkup.routes(checks))
     app.include_router(live.routes(watcher))
-    app.include_router(backup.routes(config, db, publisher, browsers, lambda request: sessions.valid(request.cookies.get(COOKIE)), _local_name))
+    app.include_router(backup.routes(config, db, publisher, browsers, sessions, client, COOKIE, _local_name))
 
     # ------------------------------------------------------------ web interface
 
@@ -1175,13 +1228,22 @@ def _rhythm(due: datetime | None, tz: str, repeat: str, before: dict | None) -> 
     return {"repeat_day": day, "repeat_time": time_of_day}
 
 
-STATES = ("draft", "scheduled", "running", "uncertain", "waiting", "failed", "missed", "done", "cancelled")
+def _translated(part: Any, key: str = "") -> Any:
+    """The catalogue of the platforms in the language of the user."""
+    if isinstance(part, dict):
+        return {name: _translated(value, name) for name, value in part.items()}
+    if isinstance(part, list):
+        return [_translated(value, key) for value in part]
+    return tr(part) if key in ("label", "help", "note", "risk_note", "setup_help", "leaves") and isinstance(part, str) else part
+
+
+STATES = ("draft", "live", "scheduled", "running", "uncertain", "waiting", "failed", "missed", "done", "cancelled")
 
 
 def _post_state(status: str, targets: list[str]) -> str:
     """One word for the whole post, worst news first."""
-    if status == "draft":
-        return "draft"
+    if status in ("draft", "live"):
+        return status
     for state in ("running", "uncertain", "waiting", "failed", "missed", "queued"):
         if state in targets:
             return "scheduled" if state == "queued" else state

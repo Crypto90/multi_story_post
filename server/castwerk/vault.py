@@ -108,13 +108,13 @@ class Sessions:
     def revoke_all(self) -> None:
         self.db.run("DELETE FROM sessions")
 
-    def attempt(self, client: str) -> bool:
+    def attempt(self, client: str, limit: int = 8) -> bool:
         """Count a sign-in before its password is checked, so that parallel guesses count too. False = blocked."""
         with self._lock:
             since = time.monotonic() - 300
             self._attempts = {who: recent for who, times in self._attempts.items() if (recent := [at for at in times if at > since])}
             mine = self._attempts.setdefault(client, [])
-            if len(mine) >= 8:
+            if len(mine) >= limit:
                 return False
             mine.append(time.monotonic())
             return True

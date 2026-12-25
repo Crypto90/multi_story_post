@@ -14,6 +14,7 @@ from castwerk import clock, publisher
 from castwerk import db as db_module
 from castwerk.db import Database
 from castwerk.events import Bus
+from castwerk.live import Watcher
 from castwerk.media import MIMES, MediaRule, Pipeline, probe
 from castwerk.platforms import DRIVERS
 from castwerk.platforms.base import (
@@ -28,6 +29,7 @@ from castwerk.platforms.base import (
     PostType,
     Rejected,
     Result,
+    StopBeforeSending,
 )
 from castwerk.publisher import MAX_ATTEMPTS, Publisher, send_notification
 from castwerk.vault import Vault
@@ -1069,3 +1071,83 @@ def test_the_number_of_a_deleted_file_is_not_given_out_again(config, monkeypatch
     db.run("DELETE FROM media")
     assert db.insert("media", name="c", file="c", **values) > second > kept
     db.close()
+
+
+# ---------------------------------------------------------------- posts for a stream
+
+
+async def on_air(station, *accounts, on_live="always") -> tuple[Watcher, int]:
+    """A post that waits for the stream, and a watcher that hears of it."""
+    target = station.post(*accounts, status="draft")
+    station.db.update("posts", station.target(target)["post_id"], status="live", on_live=on_live, scheduled_at=None)
+    return Watcher(station.db, Bus(), station.vault, station.publisher), target
+
+
+async def start(station, watcher) -> None:
+    watcher.announced({})
+    station.time += timedelta(minutes=2)
+    await watcher.look()
+
+
+@pytest.mark.parametrize("on_live", ["once", "always"])
+@pytest.mark.parametrize("passes", [True, False])
+async def test_the_stream_starts_in_the_middle_of_a_rehearsal(station, on_live, passes):
+    watcher, target = await on_air(station, station.account(), on_live=on_live)
+    gate = asyncio.Event()
+
+    async def slow(job):
+        if job.mode != "rehearse":
+            return await station.succeed(job)
+        await gate.wait()
+        raise StopBeforeSending if passes else DriverError("no button")
+
+    station.behave = slow
+    station.publisher.start_by_hand(target, "rehearse")
+    await station.until(lambda: station.target(target)["status"] == "running")
+    await start(station, watcher)
+    gate.set()
+    await station.idle()
+    for _ in range(3):
+        await station.tick(minutes=1)
+    assert [job.mode for job in station.calls] == ["rehearse", "auto"]
+    assert station.target(target)["status"] == ("done" if on_live == "once" else "draft")
+
+
+async def test_limits_do_not_announce_a_stream_that_is_over(station):
+    account = station.account(options={"daily_limit": 1, "min_gap_minutes": 0})
+    before = station.post(account, due=station.time - timedelta(hours=2))
+    station.db.update("targets", before, status="done", committed_at=clock.iso(station.time - timedelta(hours=2)))
+    watcher, _ = await on_air(station, account)
+    await start(station, watcher)
+    await station.tick()
+    last = station.db.one("SELECT * FROM targets ORDER BY id DESC LIMIT 1")
+    assert last["status"] == "missed" and "limits" in last["error"] and not station.calls
+
+
+async def test_a_pause_does_not_announce_a_stream_that_is_over(station):
+    watcher, target = await on_air(station, station.account(), on_live="once")
+    station.db.set_setting("pause", True)
+    await start(station, watcher)
+    station.time += timedelta(minutes=30)
+    watcher.stopped()
+    await station.tick(minutes=20)
+    await watcher.look()
+    station.db.set_setting("pause", False)
+    await station.tick()
+    assert station.target(target)["status"] == "missed" and "stream" in station.target(target)["error"] and not station.calls
+
+
+async def test_a_break_does_not_drop_what_waits_for_a_limit(station):
+    watcher, _ = await on_air(station, station.account(options={"min_gap_minutes": 30}))
+    second = station.db.one("SELECT * FROM targets")
+    station.db.insert("targets", post_id=second["post_id"], account_id=second["account_id"], post_type="hand", options={"mode": "auto"})
+    await start(station, watcher)
+    await station.tick()
+    watcher.stopped()
+    station.time += timedelta(minutes=5)
+    watcher.announced({})
+    for _ in range(8):
+        await station.tick(minutes=5)
+        await watcher.look()
+    assert [row["status"] for row in station.db.all("SELECT status FROM targets ORDER BY id")] == ["draft", "draft", "done", "done"]
+

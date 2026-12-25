@@ -27,7 +27,9 @@ ALLOWED = (
 )
 
 
-def allowed(method: str, path: str) -> bool:
+def allowed(method: str, path: str, scope: str = "") -> bool:
+    if scope == "live":
+        return (method, path) == ("POST", "/api/live")
     return any(method in (verb, "HEAD" if verb == "GET" else verb) and re.fullmatch(pattern, path) for verb, pattern in ALLOWED)
 
 
@@ -48,25 +50,26 @@ class ApiKeys:
     def revoke_all(self) -> None:
         self.db.run("DELETE FROM api_keys")
 
-    def create(self, name: str) -> tuple[int, str]:
+    def create(self, name: str, scope: str = "") -> tuple[int, str]:
         """The key itself is returned once and never stored."""
         token = PREFIX + secrets.token_urlsafe(32)
-        key_id = self.db.insert("api_keys", name=name, token_hash=self._hash(token), ending=token[-4:], created_at=clock.iso(clock.now()))
+        key_id = self.db.insert("api_keys", name=name, token_hash=self._hash(token), ending=token[-4:], scope=scope, created_at=clock.iso(clock.now()))
         return key_id, token
 
     def all(self) -> list[dict]:
-        return self.db.all("SELECT id, name, ending, created_at, used_at FROM api_keys ORDER BY id")
+        return self.db.all("SELECT id, name, ending, scope, created_at, used_at FROM api_keys ORDER BY id")
 
-    def valid(self, token: str) -> bool:
+    def scope(self, token: str) -> str | None:
+        """What a key may do: '' for everything that scripts can do, or 'live'. None: it does not exist."""
         if not token.startswith(PREFIX):
-            return False
-        row = self.db.one("SELECT id, used_at FROM api_keys WHERE token_hash=?", self._hash(token))
+            return None
+        row = self.db.one("SELECT id, used_at, scope FROM api_keys WHERE token_hash=?", self._hash(token))
         if row is None:
-            return False
+            return None
         now = clock.now()
         if not row["used_at"] or row["used_at"] < clock.iso(now - timedelta(minutes=1)):  # not a write for every single request
             self.db.update("api_keys", row["id"], used_at=clock.iso(now))
-        return True
+        return row["scope"]
 
     def revoke(self, key_id: int) -> None:
         self.db.run("DELETE FROM api_keys WHERE id=?", key_id)

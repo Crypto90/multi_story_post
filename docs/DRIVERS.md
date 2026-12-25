@@ -19,6 +19,9 @@ Call `job.commit()` directly before the action that makes the post public, and n
 
 `commit()` itself stops the driver in a rehearsal and in assist mode, so a driver needs no extra code for either.
 
+The check-up on the accounts page rehearses every post type by itself. If a rehearsal leaves something on the platform, such as
+the private draft that an upload to YouTube creates, say so in `leaves` of the post type: then it only runs when somebody starts it.
+
 A setting that makes a post less public or labels it (who can see it, AI, NSFW, made for kids) must be set, or the driver
 raises `PageChanged` before `commit()`. A warning is not enough.
 
