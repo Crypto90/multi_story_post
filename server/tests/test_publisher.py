@@ -1151,3 +1151,22 @@ async def test_a_break_does_not_drop_what_waits_for_a_limit(station):
         await watcher.look()
     assert [row["status"] for row in station.db.all("SELECT status FROM targets ORDER BY id")] == ["draft", "draft", "done", "done"]
 
+
+async def test_a_rehearsal_says_how_it_went(station):
+    """Accounts with a key have no picture that could show it."""
+    target = station.post(station.account(), status="draft")
+
+    async def stop(_job):
+        raise StopBeforeSending
+
+    station.behave = stop
+    station.publisher.start_by_hand(target, "rehearse")
+    await station.idle()
+    assert station.target(target)["status"] == "draft" and "Rehearsal passed" in station.target(target)["hint"]
+
+
+async def test_a_key_that_is_not_valid_any_more_needs_a_new_one(station):
+    account = station.db.one("SELECT * FROM accounts WHERE id=?", station.account("discord"))
+    _, hint = station.publisher.explain("x", account, NeedsLogin("this webhook does not exist any more"))
+    assert hint == "Enter a new key in the settings of this account, then try again."
+

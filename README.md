@@ -41,7 +41,7 @@ in one container, posts to 16 platforms by itself, and costs nothing: no subscri
 | Twitch | story | phone app | you tap |
 | Discord, Telegram, Bluesky, Mastodon | messages, posts, threads, polls (not on Bluesky) | free official access | automatic |
 
-**You press the button** means: at the planned time Castwerk opens the page, fills in everything and tells you. You look,
+**You press the button** means: at the planned time Castwerk tells you. One click opens the page and fills in everything, you look,
 press the button in the live window, done. You can switch every account to automatic and back.
 
 ### Read this first
@@ -52,8 +52,8 @@ platform can ask you to confirm your identity, limit the account or close it. X 
 [docs/PLATFORMS.md](docs/PLATFORMS.md) lists the risk and the limits of each platform. Start with an account you could lose.
 
 This is version 0.1. The website drivers were built from public sources and tested against copies of the pages, **not yet
-against live accounts**. Press **Rehearse** once for each post type: it does everything except the last click and shows
-you a picture. Sites also change their pages, and then a driver needs an update. Castwerk stops and tells you, with a picture.
+against live accounts**. Press **Rehearse** once for each post type: it does everything except the last click. For a
+website you also find a picture of the page under **Show log**. Sites also change their pages, and then a driver needs an update. Castwerk stops and tells you, with a picture.
 
 ## Start
 
@@ -89,10 +89,10 @@ systemctl --user daemon-reload && systemctl --user start castwerk
 
 ## Your first post
 
-1. **Accounts, Add account.** Choose a platform and press **Save and sign in**. A browser window opens. Sign in as usual, then press **Done**.
+1. **Accounts, Add account.** Choose a platform and press **Save and sign in**. A browser window opens. Sign in as usual, then press **Done, close the window**.
 2. **New post.** Write, drop in files, choose accounts. The preview shows how each file will look, and problems are listed before you save.
-3. Save it as a draft, open it in the planner and press **Rehearse**. Look at the picture.
-4. If it looks right: **Post now**, a time, or **Add to queue**.
+3. Save it as a draft, open it in the planner and press **Rehearse**. For websites, **Show log** has a picture of the filled-in page.
+4. If it looks right: **Post now**, a time, or **Add to the queue**.
 
 **Settings** has the time zone, posting slots per brand, notifications (Discord, ntfy or any address that takes a message) and a pause button for everything.
 
@@ -173,7 +173,8 @@ Castwerk checks the whole file before it changes anything, and until then you ca
 
 If you set `CASTWERK_PASSWORD` in the container, that password still counts after restoring.
 
-In an emergency, you can open a backup by hand. This makes a folder `opened` with everything in it, which can also be used as a data directory:
+In an emergency, you can open a backup by hand. This makes a folder `opened` with everything in it, which can also be used as a data directory: Run it in a folder that belongs
+to your normal user: the program in the container works as user 1000 and has to be allowed to write there.
 
 ```bash
 docker compose run --rm --entrypoint /opt/venv/bin/python -v "$PWD":/backup castwerk -m castwerk.backup open /backup/castwerk-2027-01-04.castwerk /backup/opened

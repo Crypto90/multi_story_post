@@ -112,6 +112,8 @@ export type Target = {
   error: string
   hint: string
   shot: string
+  /** While it is only rehearsed or filled in: the status it goes back to */
+  resume: string
 }
 /** 'live': waits until the stream starts */
 export type PostState = 'draft' | 'live' | 'scheduled' | 'running' | 'done' | 'failed' | 'uncertain' | 'waiting' | 'missed' | 'cancelled'

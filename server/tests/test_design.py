@@ -156,15 +156,19 @@ window.checks = plate((fill) => { for (let x = 0; x < 40; x++) for (let y = 0; y
 """
 
 
-def build(tmp: Path, script: str) -> None:
+@pytest.fixture(scope="session")
+def packages() -> None:
     if not (WEB / "node_modules/vite").is_dir() or not shutil.which("node"):
         pytest.skip("this needs the packages of the web interface, run: cd web && npm ci")
+
+
+def build(tmp: Path, script: str) -> None:
     done = subprocess.run(["node", "--input-type=module", "-e", script, str(tmp)], cwd=WEB, capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
 
 
 @pytest.fixture(scope="session")
-def pieces(tmp_path_factory) -> Path:
+def pieces(tmp_path_factory, packages) -> Path:
     """The drawing code on its own, with the fonts in it."""
     tmp = tmp_path_factory.mktemp("design")
     (WEB / "node_modules/.cache").mkdir(exist_ok=True)

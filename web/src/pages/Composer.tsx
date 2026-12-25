@@ -568,7 +568,7 @@ function Tailor({ post, pick, type, draft, onChange, onAlt, platformName, accoun
           )}
         </Field>
       )}
-      <Field label={t('How it is sent')} help={mode === 'assist' ? t('When it is time, Castwerk fills everything in and tells you. You press the button.') : t('Castwerk does everything by itself.')}>
+      <Field label={t('How it is sent')} help={mode === 'assist' ? t('When it is time, Castwerk tells you. One click fills everything in, and you press the button.') : t('Castwerk does everything by itself.')}>
         {(field) => (
           <select id={field} className="input" value={(options.mode as string) || ''} onChange={(e) => onChange(e.target.value ? { ...options, mode: e.target.value } : without('mode'))}>
             <option value="">{(accountMode || type.default_mode) === 'assist' ? t('As set for the account (you press the button)') : t('As set for the account (automatic)')}</option>

@@ -48,7 +48,7 @@ export function Shell({ onSignedOut }: { onSignedOut: () => void }) {
         </nav>
         <div className="lamp">
           <div role="status">
-            {running.length > 0 ? <><strong><span className="bulb on" />{t('On air')}</strong>{onAir}</>
+            {running.length > 0 ? <><strong><span className="bulb on" />{running.every((target) => target.resume) ? t('Filling in') : t('On air')}</strong>{onAir}</>
               : store.state.pause ? <><strong><span className="bulb off" />{t('Paused')}</strong>{t('Nothing goes out')}</>
               : <strong><span className="bulb ready" />{t('Ready')}</strong>}
           </div>

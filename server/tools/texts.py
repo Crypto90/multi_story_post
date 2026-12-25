@@ -27,7 +27,8 @@ MACHINE = {
 # Neither a sentence nor a label: SQL, addresses, patterns, styles, scripts, headers.
 CODE = re.compile(
     r"^\s*(SELECT|INSERT|UPDATE|DELETE|ALTER|CREATE|PRAGMA|BEGIN|COMMIT|WHERE|ORDER|AND|OR|FROM|UNION|--)\b|^\s*(?!\{\})[({\[<#./]|=>|\\[bdsw(]|\(\?|https?://\S+$|;\s*$"
-    r"|^[\w-]+/[\w.+-]+|^(xpath|css|text|role)=|\bfunction\b|default-src|^\S+$|^[A-Z][\w-]+: |^[^A-Za-zÄÖÜäöü]*$|%[YmdHMS]|^\w+=|\bpx\b",
+    r"|^[\w-]+/[\w.+-]+|^(xpath|css|text|role)=|\bfunction\b|default-src|^\S+$"
+    r"|^(Accept|Authorization|Cache-Control|Content|Cookie|Origin|Set-Cookie|X)[\w-]*: |^[^A-Za-zÄÖÜäöü]*$|%[YmdHMS]|^\w+=|\bpx\b",
 )
 
 

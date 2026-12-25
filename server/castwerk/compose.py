@@ -17,7 +17,7 @@ def _answers(option: Option, options: dict, length: Callable[[str], int]) -> lis
     if not given and not option.required:
         return []
     if len(given) < option.min_items:
-        errors.append(f"a poll needs at least {option.min_items} answers")
+        errors.append("a poll needs an answer" if option.min_items == 1 else f"a poll needs at least {option.min_items} answers")
     if len(given) > option.max_items:
         errors.append(f"a poll takes at most {option.max_items} answers here")
     if len({answer.casefold() for answer in given}) < len(given):

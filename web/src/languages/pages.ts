@@ -123,7 +123,7 @@ export const pages = {
   'Fill the frame, cut the edges': 'Rahmen füllen, Ränder abschneiden',
   'Do not change my file': 'Meine Datei nicht verändern',
   'How it is sent': 'So wird gepostet',
-  'When it is time, Castwerk fills everything in and tells you. You press the button.': 'Wenn es so weit ist, füllt Castwerk alles aus und sagt dir Bescheid. Du drückst den Knopf.',
+  'When it is time, Castwerk tells you. One click fills everything in, and you press the button.': 'Wenn es so weit ist, sagt Castwerk dir Bescheid. Ein Klick füllt alles aus, den Knopf drückst du.',
   'Castwerk does everything by itself.': 'Castwerk macht alles allein.',
   'As set for the account (you press the button)': 'Wie beim Konto (du drückst den Knopf)',
   'As set for the account (automatic)': 'Wie beim Konto (automatisch)',

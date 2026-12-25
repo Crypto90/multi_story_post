@@ -66,6 +66,10 @@ SETTINGS = {
     "checkup_day": 0,  # 0 = Monday
     "checkup_time": "10:00",
 }
+ENDS = {  # what the log says at the end when there is no error
+    "done": "The post is online", "uncertain": "Nobody knows whether the post is online", "failed": "The post did not go out",
+    "missed": "The post was missed", "waiting": "The post waits for you",
+}
 FINAL = ("done", "failed", "uncertain", "missed", "cancelled")
 
 
@@ -368,12 +372,12 @@ class Publisher:
         self.db.update(
             "targets", target_id, status=status, url=url, error=error, hint=hint, shot=shot, finished_at=clock.iso(clock.now())
         )
-        self.log(target_id, error or f"Status: {status}", "error" if error else "info", shot)
+        self.log(target_id, error or ENDS.get(status, status), "error" if error else "info", shot)
         self._changed(target_id)
         self._notify_soon(target_id, status, url, error)
 
     def _hand_over(self, target: dict) -> None:
-        self.db.update("targets", target["id"], status="waiting", error="", hint="Ready for you: open it, check it, press the button.", shot="")
+        self.db.update("targets", target["id"], status="waiting", error="", hint="It is time: let Castwerk fill it in, check it, then press the button.", shot="")
         self.log(target["id"], "It is time: waiting for you to finish this post")
         self._changed(target["id"])
         self._notify_soon(target["id"], "waiting", "", "")
@@ -475,8 +479,9 @@ class Publisher:
             shot = getattr(stop, "shot", "")
             self._works(account["id"])
             if mode == "rehearse":
-                self.db.update("targets", target_id, status=self._resume(target_id, before), resume="", shot=shot)
-                self.log(target_id, "Rehearsal passed: everything is filled in, nothing was sent", "success", shot)
+                passed = "Rehearsal passed: everything is filled in, nothing was sent"
+                self.db.update("targets", target_id, status=self._resume(target_id, before), resume="", hint=passed, shot=shot)
+                self.log(target_id, passed, "success", shot)
             else:
                 self.db.update(
                     "targets", target_id, status="waiting", resume="", shot=shot,
@@ -534,7 +539,12 @@ class Publisher:
         if isinstance(error, (NeedsLogin, NeedsHuman)):
             self.db.update("accounts", account["id"], status="needs_login", status_note=message)
             self.bus.send("accounts")
-            hint = hint or "Open the account, finish what the page asks for, then try again."
+            driver = DRIVERS.get(account["platform"])
+            by_key = driver is not None and driver.platform.method == "token"
+            hint = hint or (
+                "Enter a new key in the settings of this account, then try again." if by_key
+                else "Open the account, finish what the page asks for, then try again."
+            )
         return message, hint
 
     def _failed(self, target_id: int, account: dict, error: Exception, mode: str, before: str, attempts: int) -> None:
@@ -590,7 +600,10 @@ class Publisher:
             " JOIN accounts a ON a.id=t.account_id WHERE t.id=?", target_id,
         )
         name = ((row["title"] or row["text"]).strip() or "Post").splitlines()[0][:80]
-        words = {"done": "is online", "waiting": "is ready for you to finish", "failed": "failed", "uncertain": "needs a look: it may be online", "missed": "was missed"}
+        words = {
+            "done": "is online", "waiting": "waits for you: Castwerk fills it in, you press the button", "failed": "failed",
+            "uncertain": "needs a look: it may be online", "missed": "was missed",
+        }
         text = f"{name} → {row['label']} ({row['platform']}) {words.get(status, status)}"
         text += f"\n{error}" if error else f"\n{url}" if url else ""
         task = loop.create_task(send_notification(address, tr(text, self.language())))

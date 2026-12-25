@@ -511,7 +511,7 @@ def create_app(config: Config | None = None) -> FastAPI:
         address = db.setting("notify_url", "")
         if not address:
             raise HTTPException(409, "enter an address first")
-        if problem := await send_notification(address, "Castwerk can reach you. 🎉"):
+        if problem := await send_notification(address, tr("Castwerk can reach you. 🎉", publisher.language())):
             raise HTTPException(502, problem)
         return {"ok": True}
 
@@ -1120,7 +1120,7 @@ def create_app(config: Config | None = None) -> FastAPI:
     async def cancel_target(target_id: int):
         target = idle_target(target_id, "queued", "waiting", "missed", "failed")
         db.update("targets", target_id, status="cancelled", error="", hint="")
-        publisher.log(target_id, "Cancelled")
+        publisher.log(target_id, "Skipped by you")
         if target["status"] == "waiting":
             await put_away(target["account_id"])
         bus.send("posts")

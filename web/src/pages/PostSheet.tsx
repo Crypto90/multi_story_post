@@ -91,7 +91,7 @@ function TargetRow({ post, target }: { post: Post; target: Target }) {
       <div className="row">
         <Badge platform={platform} size={30} />
         <div className="grow"><div className="clip" style={{ fontWeight: 600 }}>{account?.label}</div><div className="small muted">{platform?.name}, {type?.label ?? target.post_type}</div></div>
-        <Status value={post.state === 'live' && status === 'draft' ? 'live' : status} />
+        <Status value={post.state === 'live' && status === 'draft' ? 'live' : status === 'running' && target.resume ? 'filling' : status} />
       </div>
       {own && (own.length > 0 || post.media.length > 0) && <p className="small muted">{!own.length ? t('Goes out without the images and videos above') : own.length === 1 ? t('Has its own file instead of the ones above') : t('Has its own {count} files instead of the ones above', { count: own.length })}</p>}
       {status === 'queued' && store.state.pause && Date.parse(target.due_at!) <= Date.now() && <p className="note warn">{t('Castwerk is paused. This goes out when you end the pause.')}</p>}
@@ -108,7 +108,7 @@ function TargetRow({ post, target }: { post: Post; target: Target }) {
         {['failed', 'missed', 'cancelled'].includes(status) && <button className="btn small" disabled={busy} onClick={() => run('retry', store.state.pause ? t('It goes out when you end the pause') : t('Trying again'))}>{t('Post it now')}</button>}
         {['draft', 'queued', 'failed', 'missed', 'cancelled'].includes(status) && <button className="btn small" disabled={busy} title={t('Do everything except the last click and show a picture')} onClick={() => run('rehearse', t('Rehearsal started'))}>{t('Rehearse')}</button>}
         {['queued', 'waiting', 'failed', 'missed'].includes(status) && <button className="btn small quiet" disabled={busy} onClick={() => run('cancel', t('Skipped'))}>{t('Skip this one')}</button>}
-        {status !== 'draft' || target.shot ? <button className="btn small quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('Hide log') : t('Show log')}</button> : null}
+        {status !== 'draft' || target.shot || target.hint || target.error ? <button className="btn small quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t('Hide log') : t('Show log')}</button> : null}
       </div>
       {open && <Log target={target} />}
 

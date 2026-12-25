@@ -611,7 +611,11 @@ def _code(code: dict) -> dict:
 
 def script(address: str, key: str) -> str:
     """The script for OBS with address and key filled in."""
-    return SCRIPT.read_text().replace("@ADDRESS@", address).replace("@KEY@", key)
+    text = SCRIPT.read_text().replace("@ADDRESS@", address).replace("@KEY@", key)
+    for words in ("Tells Castwerk when your stream starts, so that your prepared posts go out.", "Address of Castwerk", "Key",
+                  "Enter the address of Castwerk and the key in the settings of this script."):
+        text = text.replace(f'"{words}"', f'"{tr(words)}"')
+    return text
 
 
 # ---------------------------------------------------------------- addresses

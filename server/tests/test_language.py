@@ -24,6 +24,12 @@ def test_several_texts_in_one():
     assert tr("Something new happened. Nothing was posted.", "de") == "Something new happened. Es wurde nichts veröffentlicht."
 
 
+def test_a_message_on_the_phone():
+    text = "Live now! → My X (X) waits for you: Castwerk fills it in, you press the button"
+    assert tr(text, "de") == "Live now! → My X (X) wartet auf dich: Castwerk füllt ihn aus, du drückst den Knopf"
+    assert tr("Rehearsal: nothing will be sent", "de") == "Probe: Es wird nichts gesendet"
+
+
 def test_an_unknown_language_is_english():
     assert tr("please sign in", "xx") == "please sign in" and language.CODES[0] == "en"
 

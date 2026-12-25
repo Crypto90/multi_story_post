@@ -112,7 +112,7 @@ function WindowSheet({ account, onClose }: { account: Account; onClose: () => vo
 }
 
 const MODE = (platform: Platform): Option => ({
-  key: 'mode', label: t('How posts are sent'), kind: 'select', help: t('With “I press the button”, Castwerk fills in the post and tells you when it is ready.'), default: '', required: false, max_length: 0, min_items: 0, max_items: 0,
+  key: 'mode', label: t('How posts are sent'), kind: 'select', help: t('With “I press the button”, Castwerk tells you when it is time. One click fills in the post, and you send it.'), default: '', required: false, max_length: 0, min_items: 0, max_items: 0,
   choices: [
     { value: '', label: platform.default_mode === 'assist' ? t('Recommended for {name} (I press the button)', { name: platform.name }) : t('Recommended for {name} (automatic)', { name: platform.name }) },
     { value: 'auto', label: t('Automatic') }, { value: 'assist', label: t('I press the button') },

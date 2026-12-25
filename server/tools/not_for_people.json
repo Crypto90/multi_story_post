@@ -2,6 +2,8 @@
  ": still here\n\n",
  "Bearer {}",
  "Code Cache",
+ "Empty: {} characters. Enter the number of your server when it allows more.",
+ "Empty: {} characters. With X Premium you can enter more, up to 25000.",
  "OAuth {}",
  "attachment; filename=\"{}\"",
  "connected to",

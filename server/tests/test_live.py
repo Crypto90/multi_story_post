@@ -13,6 +13,7 @@ from castwerk.compose import check_target
 from castwerk.db import Database
 from castwerk.events import Bus
 from castwerk.keys import allowed
+from castwerk.language import current
 from castwerk.live import Watcher, fill, script
 from castwerk.vault import Vault
 
@@ -742,5 +743,9 @@ async def test_long_names_are_cut_where_they_do_not_fit(desk):
 def test_the_script_and_its_key():
     text = script("http://192.168.1.5:8420", "cwk_abc-DEF_1")
     assert '"http://192.168.1.5:8420", "cwk_abc-DEF_1"' in text and "@KEY@" not in text and "--retry-connrefused" in text
+    current.set("de")
+    german = script("http://192.168.1.5:8420", "cwk_abc-DEF_1")
+    current.set("en")
+    assert '"Adresse von Castwerk"' in german and '"Schlüssel"' in german and "Tells Castwerk" not in german.split("local obs")[1]
     assert allowed("POST", "/api/live", "live") and not allowed("POST", "/api/posts", "live") and not allowed("GET", "/api/live", "live")
     assert allowed("POST", "/api/live") and not allowed("PUT", "/api/live") and not allowed("POST", "/api/live/twitch")
